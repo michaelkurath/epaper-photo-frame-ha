@@ -32,6 +32,13 @@ class StaticUiTests(unittest.TestCase):
         self.assertIn('id="displayProfile"', HTML)
         self.assertIn("spectra_7_3_ee04", HTML)
 
+    def test_schedule_is_visible_and_simulator_collapsed(self) -> None:
+        self.assertIn('<details class="card advanced" id="advanced">', HTML)
+        self.assertLess(HTML.index('id="scheduleForm"'), HTML.index('id="advanced"'))
+        for control in ('frameInterval', 'nightStart', 'nightEnd', 'resetSchedule'):
+            self.assertIn(f'id="{control}"', HTML)
+        self.assertIn("if (!byId('advanced').open && simulator.running) stopSimulator()", HTML)
+
     def test_simulator_checks_raw_size_and_reports_lifecycle(self) -> None:
         self.assertIn("bytes.length !== config.raw_size_bytes", HTML)
         for status in ("awake", "displayed", "sleeping", "error"):

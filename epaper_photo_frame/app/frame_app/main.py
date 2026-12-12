@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
@@ -27,6 +27,43 @@ class DisplayOptions(BaseModel):
     fit_mode: str
     smart_unused_percent: int = Field(default=15, ge=0, le=40)
     dither_strength: int = Field(default=50, ge=0, le=100)
+
+
+SCHEDULE_STATE_KEY = "dashboard_frame_schedule"
+CLOCK_PATTERN = r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+class ScheduleOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    frame_interval_hours: int = Field(strict=True, ge=1, le=168)
+    night_start: str = Field(pattern=CLOCK_PATTERN)
+    night_end: str = Field(pattern=CLOCK_PATTERN)
+
+
+def _schedule_fields(settings: Settings) -> dict[str, int | str]:
+    return {
+        "frame_interval_hours": settings.frame_interval_hours,
+        "night_start": settings.night_start,
+        "night_end": settings.night_end,
+    }
+
+
+def _saved_schedule(catalogue: Catalogue) -> ScheduleOptions | None:
+    serialized = catalogue.get_state(SCHEDULE_STATE_KEY)
+    if not serialized:
+        return None
+    try:
+        return ScheduleOptions.model_validate_json(serialized)
+    except ValidationError:
+        return None
+
+
+def _schedule_response(current: FrameService) -> dict[str, object]:
+    return {
+        **_schedule_fields(current.settings),
+        "uses_dashboard_settings": _saved_schedule(current.catalogue) is not None,
+    }
 
 
 class FocusOptions(BaseModel):
@@ -71,6 +108,10 @@ async def lifespan(app: FastAPI):
     global service
     settings = Settings.load()
     catalogue = Catalogue(settings.data_dir / "catalogue.sqlite3")
+    app.state.default_schedule = _schedule_fields(settings)
+    schedule = _saved_schedule(catalogue)
+    if schedule is not None:
+        settings = replace(settings, **schedule.model_dump())
     orientation = catalogue.get_state("display_orientation") or settings.orientation
     fit_mode = catalogue.get_state("display_fit_mode") or settings.fit_mode
     stored_unused = catalogue.get_state("display_smart_unused_percent")
@@ -126,7 +167,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.1",
+    version="0.6.2",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -147,6 +188,34 @@ async def dashboard() -> str:
 @app.get("/api/status")
 async def app_status(current: FrameService = Depends(_service)) -> dict[str, object]:
     return current.status()
+
+
+# These routes are for the Home Assistant Ingress dashboard. The nginx
+# device listener only forwards /api/device/ and /health, not /api/schedule.
+@app.get("/api/schedule")
+async def get_schedule(current: FrameService = Depends(_service)) -> dict[str, object]:
+    return _schedule_response(current)
+
+
+@app.put("/api/schedule")
+async def save_schedule(
+    options: ScheduleOptions, current: FrameService = Depends(_service)
+) -> dict[str, object]:
+    updated_settings = replace(current.settings, **options.model_dump())
+    # Commit all three values in one row before publishing the new schedule.
+    current.catalogue.set_state(SCHEDULE_STATE_KEY, options.model_dump_json())
+    current.settings = updated_settings
+    return _schedule_response(current)
+
+
+@app.delete("/api/schedule")
+async def reset_schedule(
+    request: Request, current: FrameService = Depends(_service)
+) -> dict[str, object]:
+    updated_settings = replace(current.settings, **request.app.state.default_schedule)
+    current.catalogue.set_state(SCHEDULE_STATE_KEY, "")
+    current.settings = updated_settings
+    return _schedule_response(current)
 
 
 @app.post("/api/sync")

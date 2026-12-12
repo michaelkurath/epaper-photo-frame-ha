@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.2 - 2026-12-12
+
+- Add dashboard controls for the photo interval and night pause, with
+  persistent settings and a return to the app's configured defaults.
+- Collapse the controller simulator under Advanced and stop its automatic
+  cycles when the section is closed.
+
 ## 0.6.1 - 2026-08-26
 
 - Identify the copyright holder by full name and declare the MIT license in

@@ -77,9 +77,23 @@ album or rendering modules. The configuration response also includes
 `display_model`; firmware rejects a profile intended for the other physical
 panel.
 
+## Schedule on the dashboard
+
+In the Home Assistant dashboard, **Zeitplan** sets the photo update interval
+(1–168 hours) and the start and end of the night pause. Equal start/end times
+disable the pause. The frame gets these settings the next time it wakes and
+fetches its configuration; saving can't wake a sleeping frame.
+
+Saved dashboard values override just these three app options and survive app
+restarts. Choose **App-Konfiguration verwenden** to remove the dashboard
+override and return to the app's configuration. Other app settings, including
+the album, device token and display profile, are not changed.
+
 ## Controller simulator
 
-The Web UI contains a browser-based controller simulator that follows the
+Expand **Erweitert: Display-Controller-Simulator** in the dashboard to use the
+simulator. Closing the section stops automatic cycles after any in-flight
+cycle finishes. The Web UI contains a browser-based controller simulator that follows the
 planned ESP32 cycle instead of merely previewing a PNG:
 
 1. wake and fetch `/api/device/config`;
