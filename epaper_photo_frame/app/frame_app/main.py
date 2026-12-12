@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -64,6 +65,12 @@ def _schedule_response(current: FrameService) -> dict[str, object]:
         **_schedule_fields(current.settings),
         "uses_dashboard_settings": _saved_schedule(current.catalogue) is not None,
     }
+
+
+class QueuedPhotoOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    photo_id: str = Field(min_length=1, max_length=256)
 
 
 class FocusOptions(BaseModel):
@@ -167,7 +174,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.2",
+    version="0.6.3",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -183,6 +190,14 @@ async def health() -> dict[str, str]:
 async def dashboard() -> str:
     template = Path(__file__).parent / "static" / "index.html"
     return template.read_text(encoding="utf-8")
+
+
+@app.get("/api/frame-status")
+async def real_frame_status(current: FrameService = Depends(_service)) -> dict[str, object]:
+    # Ingress-only dashboard; the device listener does not forward this route.
+    devices = [device for device in current.catalogue.devices()
+               if device["device_id"] != "browser-simulator"]
+    return {"server_time": int(time.time()), "devices": devices}
 
 
 @app.get("/api/status")
@@ -225,6 +240,29 @@ async def sync_now(current: FrameService = Depends(_service)) -> JSONResponse:
         return JSONResponse(result)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: sync failed") from exc
+
+
+@app.get("/api/photo-queue")
+async def get_photo_queue(current: FrameService = Depends(_service)) -> dict[str, str | None]:
+    pending = current.catalogue.queued_photo()
+    return {"photo_id": pending["photo_id"] if pending is not None else None}
+
+
+@app.put("/api/photo-queue")
+async def save_photo_queue(
+    options: QueuedPhotoOptions, current: FrameService = Depends(_service)
+) -> dict[str, str | None]:
+    try:
+        current.catalogue.queue_photo(options.photo_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"photo_id": options.photo_id}
+
+
+@app.delete("/api/photo-queue")
+async def cancel_photo_queue(current: FrameService = Depends(_service)) -> dict[str, str | None]:
+    current.catalogue.cancel_queued_photo()
+    return {"photo_id": None}
 
 
 @app.get("/api/preview.png", response_class=FileResponse)
@@ -323,25 +361,29 @@ async def device_report(
 
 
 async def _frame_response(
-    current: FrameService, *, advance: bool, raw: bool
+    current: FrameService, *, advance: bool, raw: bool, simulator: bool = False
 ) -> FileResponse:
     try:
-        photo, png_path, raw_path = (
-            await current.next_frame() if advance else await current.current_frame()
-        )
+        pending = await current.queued_frame() if raw and not simulator else None
+        if pending is not None:
+            frame_id, selected = pending
+        else:
+            photo, png_path, raw_path = (
+                await current.next_frame() if advance else await current.current_frame()
+            )
+            frame_id, selected = photo.id, raw_path if raw else png_path
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    selected = raw_path if raw else png_path
     media_type = "application/octet-stream" if raw else "image/png"
     return FileResponse(
         selected,
         media_type=media_type,
         headers={
-            "X-Frame-Id": photo.id,
+            "X-Frame-Id": frame_id,
             "X-Frame-Width": str(current.settings.dimensions[0]),
             "X-Frame-Height": str(current.settings.dimensions[1]),
             "X-Frame-Bytes": str(selected.stat().st_size),
-            "ETag": f'"{photo.id}"',
+            "ETag": f'"{frame_id}"',
             "Cache-Control": "no-store",
         },
     )
@@ -353,8 +395,13 @@ async def device_current_png(current: FrameService = Depends(_device_auth)) -> F
 
 
 @app.get("/api/device/current.raw", response_class=FileResponse)
-async def device_current_raw(current: FrameService = Depends(_device_auth)) -> FileResponse:
-    return await _frame_response(current, advance=False, raw=True)
+async def device_current_raw(
+    request: Request, current: FrameService = Depends(_device_auth)
+) -> FileResponse:
+    return await _frame_response(
+        current, advance=False, raw=True,
+        simulator=request.headers.get("X-Frame-Simulator") == "1",
+    )
 
 
 @app.post("/api/device/next.png", response_class=FileResponse)
@@ -363,5 +410,10 @@ async def device_next_png(current: FrameService = Depends(_device_auth)) -> File
 
 
 @app.post("/api/device/next.raw", response_class=FileResponse)
-async def device_next_raw(current: FrameService = Depends(_device_auth)) -> FileResponse:
-    return await _frame_response(current, advance=True, raw=True)
+async def device_next_raw(
+    request: Request, current: FrameService = Depends(_device_auth)
+) -> FileResponse:
+    return await _frame_response(
+        current, advance=True, raw=True,
+        simulator=request.headers.get("X-Frame-Simulator") == "1",
+    )

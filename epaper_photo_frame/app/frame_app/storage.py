@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import json
 import random
 import sqlite3
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from frame_app.models import AlbumSnapshot, StoredPhoto
+
+
+QUEUED_PHOTO_KEY = "queued_photo"
 
 
 class Catalogue:
@@ -49,9 +54,32 @@ class Catalogue:
                     wifi_rssi INTEGER,
                     cycle_ms INTEGER,
                     detail TEXT,
-                    last_seen_at INTEGER NOT NULL
+                    last_seen_at INTEGER NOT NULL,
+                    last_displayed_at INTEGER,
+                    last_error_at INTEGER,
+                    last_error_detail TEXT,
+                    estimated_wake_at INTEGER
                 );
                 """
+            )
+            # Upgrade existing catalogues without dropping telemetry or
+            # inferring a refresh from a historical sleeping report.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(devices)")}
+            for name, kind in (
+                ("last_displayed_at", "INTEGER"),
+                ("last_error_at", "INTEGER"),
+                ("last_error_detail", "TEXT"),
+                ("estimated_wake_at", "INTEGER"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE devices ADD COLUMN {name} {kind}")
+            db.execute(
+                """UPDATE devices SET last_displayed_at = last_seen_at
+                   WHERE status = 'displayed' AND last_displayed_at IS NULL"""
+            )
+            db.execute(
+                """UPDATE devices SET last_error_at = last_seen_at, last_error_detail = detail
+                   WHERE status = 'error' AND last_error_at IS NULL"""
             )
 
     def sync(self, snapshot: AlbumSnapshot, now: int | None = None) -> None:
@@ -83,6 +111,16 @@ class Catalogue:
                         timestamp,
                     ),
                 )
+            queued = db.execute(
+                "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
+            ).fetchone()
+            if queued is not None:
+                queued_id = json.loads(queued["value"])["photo_id"]
+                active = db.execute(
+                    "SELECT 1 FROM photos WHERE id = ? AND active = 1", (queued_id,)
+                ).fetchone()
+                if not active:
+                    db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
             self._set_state_in(db, "album_id", snapshot.id)
             self._set_state_in(db, "album_title", snapshot.title)
             self._set_state_in(db, "last_sync", str(timestamp))
@@ -106,6 +144,65 @@ class Catalogue:
         with self._connect() as db:
             row = db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
         return str(row["value"]) if row else None
+
+    def queue_photo(self, photo_id: str) -> dict[str, str]:
+        pending = {"photo_id": photo_id, "delivery_id": f"queue-{uuid4().hex}"}
+        with self._connect() as db:
+            self._set_state_in(db, QUEUED_PHOTO_KEY, json.dumps(pending))
+            active = db.execute(
+                "SELECT 1 FROM photos WHERE id = ? AND active = 1", (photo_id,)
+            ).fetchone()
+            if not active:
+                raise LookupError("Photo is no longer in the album")
+        return pending
+
+    def queued_photo(self) -> dict[str, str] | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
+            ).fetchone()
+            if row is None:
+                return None
+            pending = json.loads(row["value"])
+            active = db.execute(
+                "SELECT 1 FROM photos WHERE id = ? AND active = 1",
+                (pending["photo_id"],),
+            ).fetchone()
+            return pending if active else None
+
+    def cancel_queued_photo(self) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
+
+    @classmethod
+    def _acknowledge_queue_in(
+        cls, db: sqlite3.Connection, delivery_id: str, timestamp: int
+    ) -> str | None:
+        row = db.execute(
+            "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
+        ).fetchone()
+        if row is None:
+            return None
+        pending = json.loads(row["value"])
+        if pending["delivery_id"] != delivery_id:
+            return None
+        removed = db.execute(
+            "DELETE FROM state WHERE key = ? AND value = ?",
+            (QUEUED_PHOTO_KEY, row["value"]),
+        )
+        if not removed.rowcount:
+            return None
+        photo_id = pending["photo_id"]
+        db.execute(
+            """
+            UPDATE photos SET shown_count = shown_count + 1, last_shown_at = ?
+            WHERE id = ? AND active = 1
+            """,
+            (timestamp, photo_id),
+        )
+        cls._set_state_in(db, "current_photo_id", photo_id)
+        cls._set_state_in(db, "last_frame_at", str(timestamp))
+        return photo_id
 
     def set_focus(self, photo_id: str, x: float, y: float) -> None:
         self.set_state(f"focus:{photo_id}", f"{x:.6f},{y:.6f}")
@@ -135,16 +232,33 @@ class Catalogue:
         wifi_rssi: int | None,
         cycle_ms: int | None,
         detail: str | None,
+        wake_interval_seconds: int | None = None,
         now: int | None = None,
     ) -> dict[str, object]:
-        timestamp = now or int(time.time())
+        timestamp = int(time.time()) if now is None else now
+        displayed = timestamp if status == "displayed" else None
+        failed = timestamp if status == "error" else None
+        estimated_wake = (
+            timestamp + wake_interval_seconds
+            if status == "sleeping" and detail == "timer"
+            and wake_interval_seconds is not None and wake_interval_seconds > 0
+            else None
+        )
         with self._connect() as db:
+            if (
+                device_id != "browser-simulator" and status == "displayed"
+                and frame_id is not None and frame_id.startswith("queue-")
+            ):
+                # Persist the successful display and clear the matching queue
+                # item together, not on download or a simulator report.
+                frame_id = self._acknowledge_queue_in(db, frame_id, timestamp) or frame_id
             db.execute(
                 """
                 INSERT INTO devices (
                     id, firmware_version, status, frame_id, battery_percent,
-                    wifi_rssi, cycle_ms, detail, last_seen_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    wifi_rssi, cycle_ms, detail, last_seen_at,
+                    last_displayed_at, last_error_at, last_error_detail, estimated_wake_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     firmware_version = excluded.firmware_version,
                     status = excluded.status,
@@ -153,7 +267,17 @@ class Catalogue:
                     wifi_rssi = excluded.wifi_rssi,
                     cycle_ms = excluded.cycle_ms,
                     detail = excluded.detail,
-                    last_seen_at = excluded.last_seen_at
+                    last_seen_at = excluded.last_seen_at,
+                    last_displayed_at = COALESCE(excluded.last_displayed_at, devices.last_displayed_at),
+                    last_error_at = CASE excluded.status
+                        WHEN 'displayed' THEN NULL
+                        WHEN 'error' THEN excluded.last_error_at
+                        ELSE devices.last_error_at END,
+                    last_error_detail = CASE excluded.status
+                        WHEN 'displayed' THEN NULL
+                        WHEN 'error' THEN excluded.last_error_detail
+                        ELSE devices.last_error_detail END,
+                    estimated_wake_at = excluded.estimated_wake_at
                 """,
                 (
                     device_id,
@@ -165,6 +289,10 @@ class Catalogue:
                     cycle_ms,
                     detail,
                     timestamp,
+                    displayed,
+                    failed,
+                    detail if failed is not None else None,
+                    estimated_wake,
                 ),
             )
         return {"accepted": True, "server_time": timestamp}
@@ -185,6 +313,10 @@ class Catalogue:
                 "cycle_ms": row["cycle_ms"],
                 "detail": row["detail"],
                 "last_seen_at": row["last_seen_at"],
+                "last_displayed_at": row["last_displayed_at"],
+                "last_error_at": row["last_error_at"],
+                "last_error_detail": row["last_error_detail"],
+                "estimated_wake_at": row["estimated_wake_at"],
             }
             for row in rows
         ]
