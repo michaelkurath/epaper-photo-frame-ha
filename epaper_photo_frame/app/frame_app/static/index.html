@@ -13,18 +13,24 @@
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
-    .preview { margin-top: 16px; display: grid; grid-template-columns: minmax(220px, 420px) 1fr; gap: 18px; align-items: start; }
+    .preview { margin-top: 16px; display: grid; grid-template-columns: minmax(220px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
     img { width: 100%; height: auto; background: white; border-radius: 10px; }
     button { border: 0; border-radius: 9px; padding: 12px 16px; font: inherit; font-weight: 650; background: #ffcc33; color: #172029; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
     .controls { display: flex; flex-wrap: wrap; gap: 9px; margin: 0 0 18px; }
     .secondary { background: #314453; color: #f6f4ee; }
-    .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 18px 0; }
+    .settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 18px 0; }
     label { display: grid; gap: 6px; color: #a8bac6; font-size: .8rem; }
-    select { border: 1px solid #526675; border-radius: 8px; padding: 10px; font: inherit; background: #101820; color: #f6f4ee; }
+    select { width: 100%; min-width: 0; border: 1px solid #526675; border-radius: 8px; padding: 10px; font: inherit; background: #101820; color: #f6f4ee; }
     input { width: 100%; box-sizing: border-box; border: 1px solid #526675; border-radius: 8px; padding: 11px; font: inherit; background: #101820; color: #f6f4ee; }
-    .device { margin-top: 18px; }
-    .device h2 { margin-top: 0; font-size: 1.2rem; }
+    .schedule, .advanced { margin-top: 18px; }
+    .schedule h2 { margin: 0; font-size: 1.2rem; }
+    fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+    .schedule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+    .schedule-actions { margin-bottom: 0; align-items: center; }
+    .advanced > summary { cursor: pointer; font-weight: 650; }
+    #scheduleMessage { min-height: 1.25em; margin-bottom: 0; }
+    #scheduleSource { margin-bottom: 0; }
     .result { padding: 12px; border-radius: 8px; background: #101820; color: #a8bac6; white-space: pre-wrap; overflow-wrap: anywhere; }
     .device-settings { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 12px; }
     .device-grid { margin: 12px 0; }
@@ -38,7 +44,8 @@
     .compact { padding: 8px 11px; font-size: .85rem; }
     #message { min-height: 1.5em; color: #a8bac6; }
     .error { color: #ff8b8b !important; }
-    @media (max-width: 680px) { .preview { grid-template-columns: 1fr; } .device-settings { grid-template-columns: 1fr; } }
+    @media (max-width: 680px) { .preview, .device-settings { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 480px) { .settings, .schedule-grid { grid-template-columns: minmax(0, 1fr); } }
   </style>
 </head>
 <body>
@@ -106,8 +113,33 @@
       <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
     </div>
   </section>
-  <section class="card device">
-    <h2>Display-Controller-Simulator</h2>
+  <section class="card schedule" aria-labelledby="scheduleTitle">
+    <h2 id="scheduleTitle">Zeitplan</h2>
+    <p class="label" id="scheduleHelp">Der Rahmen übernimmt Änderungen beim nächsten Aufwachen. Gleiche Uhrzeiten schalten die Nachtpause aus.</p>
+    <form id="scheduleForm" method="post" aria-describedby="scheduleHelp">
+      <fieldset id="scheduleFields" disabled>
+        <div class="schedule-grid">
+          <label>Bildwechsel (Stunden)
+            <input type="number" id="frameInterval" min="1" max="168" step="1" required>
+          </label>
+          <label>Nachtpause ab
+            <input type="time" id="nightStart" required>
+          </label>
+          <label>Nachtpause bis
+            <input type="time" id="nightEnd" required>
+          </label>
+        </div>
+        <div class="controls schedule-actions">
+          <button type="submit">Zeitplan speichern</button>
+          <button type="button" id="resetSchedule" class="secondary" disabled>App-Konfiguration verwenden</button>
+        </div>
+      </fieldset>
+    </form>
+    <p id="scheduleSource" class="label"></p>
+    <p id="scheduleMessage" class="label" role="status">Zeitplan wird geladen …</p>
+  </section>
+  <details class="card advanced" id="advanced">
+    <summary>Erweitert: Display-Controller-Simulator</summary>
     <p class="label">Simuliert Aufwachen, Nachtpause, RAW-Download, Datenprüfung, Display-Refresh, Statusmeldung und Deep Sleep. Der Token wird nicht gespeichert.</p>
     <div class="device-settings">
       <label>Geräte-API-Token
@@ -138,7 +170,7 @@
     <div id="deviceResult" class="result">Noch kein Controller-Zyklus durchgeführt.</div>
     <canvas id="deviceCanvas" aria-label="Aus RAW-Daten rekonstruierter Display-Frame"></canvas>
     <div id="deviceLog" class="result">Protokoll ist leer.</div>
-  </section>
+  </details>
 </main>
 <script>
   const byId = id => document.getElementById(id);
@@ -245,6 +277,55 @@
     } catch (error) { byId('message').textContent = error.message; byId('message').className = 'error'; }
     finally { byId('clearFocus').disabled = false; }
   });
+  function setScheduleMessage(text, failed = false) {
+    const message = byId('scheduleMessage');
+    message.textContent = text;
+    message.classList.toggle('error', failed);
+  }
+  function showSchedule(data) {
+    byId('frameInterval').value = String(data.frame_interval_hours);
+    byId('nightStart').value = data.night_start;
+    byId('nightEnd').value = data.night_end;
+    byId('resetSchedule').disabled = !data.uses_dashboard_settings;
+    byId('scheduleSource').textContent = data.uses_dashboard_settings
+      ? 'Gespeichert im Dashboard. Die App-Konfiguration bleibt unverändert.'
+      : 'Aktuell gelten die Werte aus der App-Konfiguration.';
+  }
+  async function scheduleRequest(method, data) {
+    const fields = byId('scheduleFields');
+    fields.disabled = true;
+    let loaded = method !== 'GET';
+    setScheduleMessage(method === 'GET' ? 'Zeitplan wird geladen …' : 'Zeitplan wird gespeichert …');
+    try {
+      const options = {method, cache: 'no-store'};
+      if (data) {
+        options.headers = {'Content-Type': 'application/json'};
+        options.body = JSON.stringify(data);
+      }
+      const response = await fetch(api('api/schedule'), options);
+      if (!response.ok) {
+        const detail = response.status === 422
+          ? 'Bitte 1 bis 168 Stunden und gültige Uhrzeiten eingeben.'
+          : 'Zeitplan nicht verfügbar (HTTP ' + response.status + ').';
+        throw new Error(detail);
+      }
+      showSchedule(await response.json());
+      loaded = true;
+      setScheduleMessage(method === 'GET' ? '' : 'Gespeichert. Der Rahmen liest den Zeitplan beim nächsten Aufwachen.');
+    } catch (error) {
+      setScheduleMessage(error.message, true);
+    } finally { fields.disabled = !loaded; }
+  }
+  byId('scheduleForm').addEventListener('submit', event => {
+    event.preventDefault();
+    if (byId('scheduleFields').disabled) return;
+    scheduleRequest('PUT', {
+      frame_interval_hours: byId('frameInterval').valueAsNumber,
+      night_start: byId('nightStart').value,
+      night_end: byId('nightEnd').value
+    });
+  });
+  byId('resetSchedule').addEventListener('click', () => scheduleRequest('DELETE'));
   const simulator = {
     config: null, running: false, busy: false, timer: null, virtualTime: null,
     hasFrame: false, frameId: null, logs: []
@@ -412,6 +493,10 @@
     runControllerCycle();
   });
   byId('stopSimulator').addEventListener('click', stopSimulator);
+  byId('advanced').addEventListener('toggle', () => {
+    if (!byId('advanced').open && simulator.running) stopSimulator();
+  });
+  scheduleRequest('GET');
   refresh().catch(error => { byId('message').textContent = error.message; byId('message').className = 'error'; });
 </script>
 </body>

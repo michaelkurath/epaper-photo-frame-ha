@@ -27,6 +27,16 @@ for _ in $(seq 1 45); do
   if curl --fail --silent --show-error \
     "http://127.0.0.1:${host_port}/health" \
     | grep --quiet '"status":"ok"'; then
+    # Settings must stay behind authenticated Home Assistant Ingress.
+    for method in GET PUT DELETE; do
+      result="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+        --request "${method}" "http://127.0.0.1:${host_port}/api/schedule")"
+      test "${result}" = 404
+    done
+    curl --fail --silent --show-error \
+      --header 'Authorization: Bearer 0123456789abcdef' \
+      "http://127.0.0.1:${host_port}/api/device/config" \
+      | grep --quiet '"protocol_version":1'
     exit 0
   fi
   sleep 1
