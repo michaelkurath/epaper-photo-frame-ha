@@ -60,7 +60,9 @@ class Catalogue:
                     last_displayed_at INTEGER,
                     last_error_at INTEGER,
                     last_error_detail TEXT,
-                    estimated_wake_at INTEGER
+                    estimated_wake_at INTEGER,
+                    battery_mv INTEGER,
+                    battery_read_at INTEGER
                 );
                 CREATE TABLE IF NOT EXISTS photo_deliveries (
                     delivery_id TEXT PRIMARY KEY,
@@ -77,6 +79,8 @@ class Catalogue:
                 ("last_error_at", "INTEGER"),
                 ("last_error_detail", "TEXT"),
                 ("estimated_wake_at", "INTEGER"),
+                ("battery_mv", "INTEGER"),
+                ("battery_read_at", "INTEGER"),
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE devices ADD COLUMN {name} {kind}")
@@ -290,6 +294,7 @@ class Catalogue:
         detail: str | None,
         wake_interval_seconds: int | None = None,
         now: int | None = None,
+        battery_mv: int | None = None,
     ) -> dict[str, object]:
         timestamp = int(time.time()) if now is None else now
         displayed = timestamp if status == "displayed" else None
@@ -314,8 +319,9 @@ class Catalogue:
                 INSERT INTO devices (
                     id, firmware_version, status, frame_id, battery_percent,
                     wifi_rssi, cycle_ms, detail, last_seen_at,
-                    last_displayed_at, last_error_at, last_error_detail, estimated_wake_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    last_displayed_at, last_error_at, last_error_detail, estimated_wake_at,
+                    battery_mv, battery_read_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     firmware_version = excluded.firmware_version,
                     status = excluded.status,
@@ -334,7 +340,9 @@ class Catalogue:
                         WHEN 'displayed' THEN NULL
                         WHEN 'error' THEN excluded.last_error_detail
                         ELSE devices.last_error_detail END,
-                    estimated_wake_at = excluded.estimated_wake_at
+                    estimated_wake_at = excluded.estimated_wake_at,
+                    battery_mv = COALESCE(excluded.battery_mv, devices.battery_mv),
+                    battery_read_at = COALESCE(excluded.battery_read_at, devices.battery_read_at)
                 """,
                 (
                     device_id,
@@ -350,6 +358,8 @@ class Catalogue:
                     failed,
                     detail if failed is not None else None,
                     estimated_wake,
+                    battery_mv,
+                    timestamp if battery_mv is not None else None,
                 ),
             )
         return {"accepted": True, "server_time": timestamp}
@@ -366,6 +376,8 @@ class Catalogue:
                 "status": row["status"],
                 "frame_id": row["frame_id"],
                 "battery_percent": row["battery_percent"],
+                "battery_mv": row["battery_mv"],
+                "battery_read_at": row["battery_read_at"],
                 "wifi_rssi": row["wifi_rssi"],
                 "cycle_ms": row["cycle_ms"],
                 "detail": row["detail"],

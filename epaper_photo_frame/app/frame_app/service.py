@@ -287,6 +287,7 @@ class FrameService:
                 if report.get("battery_percent") is not None
                 else None
             ),
+            battery_mv=report.get("battery_mv"),
             wifi_rssi=(
                 int(report["wifi_rssi"])
                 if report.get("wifi_rssi") is not None

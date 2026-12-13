@@ -12,5 +12,9 @@
 // complete frame was successfully displayed; deep sleep disconnects USB.
 #define ENABLE_DEEP_SLEEP false
 
+// Enable only when a suitable battery has been fitted to the EE04.
+// Read-only telemetry; does not change the charger or identify the power source.
+#define ENABLE_BATTERY_TELEMETRY false
+
 // Zurich/central-European time including daylight-saving transitions.
 #define TIME_ZONE_RULE "CET-1CEST,M3.5.0,M10.5.0/3"

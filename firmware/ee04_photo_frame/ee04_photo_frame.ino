@@ -3,17 +3,14 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
-#include <TFT_eSPI.h>
+#include <Seeed_GFX.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include <sys/time.h>
 #include <time.h>
 
 #include "firmware_core.h"
-
-#ifndef EPAPER_ENABLE
-#error "BOARD_SCREEN_COMBO in driver.h must select an ePaper setup"
-#endif
+#include "battery_voltage.h"
 
 #if !defined(PHOTO_FRAME_DISPLAY_MODEL) || !defined(PHOTO_FRAME_DEVICE_PREFIX) || \
     !defined(PHOTO_FRAME_HARDWARE_NAME) || !defined(PHOTO_FRAME_PORTRAIT_WIDTH) || \
@@ -27,9 +24,13 @@
 #error "Copy secrets.example.h to secrets.h and enter Wi-Fi, URL and API token"
 #endif
 
+#ifndef ENABLE_BATTERY_TELEMETRY
+#define ENABLE_BATTERY_TELEMETRY false
+#endif
+
 namespace {
 
-constexpr char kFirmwareVersion[] = "0.2.0";
+constexpr char kFirmwareVersion[] = "0.2.2-ha";
 constexpr std::uint32_t kWifiTimeoutMs = 30000;
 constexpr std::uint32_t kHttpTimeoutMs = 45000;
 constexpr std::uint32_t kErrorRetrySeconds = 15 * 60;
@@ -38,7 +39,8 @@ constexpr std::uint32_t kMaximumSleepSeconds = 7 * 24 * 60 * 60;
 
 RTC_DATA_ATTR bool gHasDisplayedFrame = false;
 
-EPaper epaper;
+constexpr auto kPanel = Seeed_Product::Seeed_ePaper_7INCH3_C;
+Seeed_GFX epaper(kPanel);
 
 struct DeviceConfig {
   String displayModel;
@@ -204,7 +206,17 @@ bool configureDisplay(std::uint16_t width, std::uint16_t height) {
     Serial.println("OPI PSRAM not available; check Arduino Tools settings");
     return false;
   }
-  epaper.begin();
+  bool ready = false;
+  for (unsigned attempt = 1; attempt <= 2; ++attempt) {
+    ready = epaper.begin(kPanel);
+    if (ready) break;
+    const auto error = epaper.lastResult();
+    Serial.printf("Panel init %u failed: ", attempt);
+    Serial.println(error.message);
+    if (error.error != GfxError::BusyTimeout || attempt == 2) break;
+    delay(1000);  // The vendor driver has powered off after the failed init.
+  }
+  if (!ready) return false;
   for (std::uint8_t rotation = 0; rotation < 4; ++rotation) {
     epaper.setRotation(rotation);
     if (epaper.width() == width && epaper.height() == height) {
@@ -215,6 +227,7 @@ bool configureDisplay(std::uint16_t width, std::uint16_t height) {
     }
   }
   Serial.printf("No rotation matches %u x %u\n", width, height);
+  epaper.end();
   return false;
 }
 
@@ -260,15 +273,21 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
     return result;
   }
 
-  WiFiClient* stream = http.getStreamPtr();
+  auto* stream = http.getStreamPtr();
+  if (!stream) {
+    result.detail = "no frame stream";
+    http.end();
+    return result;
+  }
   stream->setTimeout(kHttpTimeoutMs);
   std::uint8_t buffer[1024];
   std::size_t received = 0;
   std::size_t pixel = 0;
+  std::uint32_t lastDataAt = millis();
   while (received < config.rawSize) {
     const int available = stream->available();
     if (available <= 0) {
-      if (!http.connected()) {
+      if (!http.connected() || millis() - lastDataAt >= kHttpTimeoutMs) {
         break;
       }
       delay(1);
@@ -302,6 +321,7 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
       ++pixel;
     }
     received += count;
+    lastDataAt = millis();
   }
   http.end();
 
@@ -313,14 +333,44 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
 
   Serial.printf("Validated %u bytes; refreshing display\n",
                 static_cast<unsigned>(received));
-  epaper.update();
-  epaper.sleep();
+  const auto refresh = epaper.refresh();
+  if (!refresh) {
+    result.detail = "display refresh failed: " + String(refresh.message);
+    return result;
+  }
+  epaper.end();
+  Serial.println("Photo refresh complete.");
   result.ok = true;
   return result;
 }
 
+std::uint16_t readBatteryVoltage() {
+#if ENABLE_BATTERY_TELEMETRY
+  // EE04 v1.2: GPIO6 powers the divider; GPIO1 reads its midpoint.
+  // This is BAT rail voltage, not a battery-presence or charge-state check.
+  constexpr std::uint8_t kBatteryAdc = 1;
+  constexpr std::uint8_t kBatteryAdcEnable = 6;
+  pinMode(kBatteryAdcEnable, OUTPUT);
+  digitalWrite(kBatteryAdcEnable, LOW);
+  pinMode(kBatteryAdc, INPUT);
+  analogSetPinAttenuation(kBatteryAdc, ADC_11db);
+  digitalWrite(kBatteryAdcEnable, HIGH);
+  delay(10);
+  (void)analogReadMilliVolts(kBatteryAdc);
+  std::array<std::uint32_t, photo_frame::kBatterySampleCount> samples{};
+  for (auto& sample : samples) {
+    sample = analogReadMilliVolts(kBatteryAdc);
+    delay(2);
+  }
+  digitalWrite(kBatteryAdcEnable, LOW);
+  return photo_frame::batteryMillivolts(samples);
+#else
+  return 0;
+#endif
+}
+
 bool reportStatus(const char* status, const String& frameId, const String& detail,
-                  std::uint32_t cycleMs) {
+                  std::uint32_t cycleMs, std::uint16_t batteryMv = 0) {
   HTTPClient http;
   http.setConnectTimeout(kHttpTimeoutMs);
   http.setTimeout(kHttpTimeoutMs);
@@ -335,6 +385,9 @@ bool reportStatus(const char* status, const String& frameId, const String& detai
   document["status"] = status;
   if (!frameId.isEmpty()) {
     document["frame_id"] = frameId;
+  }
+  if (batteryMv != 0) {
+    document["battery_mv"] = batteryMv;
   }
   document["wifi_rssi"] = WiFi.RSSI();
   document["cycle_ms"] = cycleMs;
@@ -384,6 +437,15 @@ void setup() {
   Serial.printf("ePaper Photo Frame %s firmware %s\n", PHOTO_FRAME_HARDWARE_NAME,
                 kFirmwareVersion);
 
+  const auto batteryMv = readBatteryVoltage();
+#if ENABLE_BATTERY_TELEMETRY
+  if (batteryMv != 0) {
+    Serial.printf("BAT input: %u mV\n", static_cast<unsigned>(batteryMv));
+  } else {
+    Serial.println("BAT input: no usable voltage reading");
+  }
+#endif
+
   if (!connectWifi()) {
     failCycle("Wi-Fi unavailable", started);
     return;
@@ -396,7 +458,7 @@ void setup() {
     return;
   }
   setLocalClock(config.serverTime);
-  reportStatus("awake", "", "", millis() - started);
+  reportStatus("awake", "", "", millis() - started, batteryMv);
 
   std::uint32_t sleepSeconds = config.frameIntervalSeconds;
   if (isNightNow(config, sleepSeconds)) {
@@ -412,13 +474,15 @@ void setup() {
 
   const FrameResult frame = downloadFrame(config, gHasDisplayedFrame);
   if (!frame.ok) {
-    epaper.sleep();
+    epaper.end();
     failCycle(frame.detail, started);
     return;
   }
   gHasDisplayedFrame = true;
   reportStatus("displayed", frame.frameId, "", millis() - started);
+#if ENABLE_DEEP_SLEEP
   reportStatus("sleeping", frame.frameId, "timer", millis() - started);
+#endif
   sleepFor(config.frameIntervalSeconds);
 }
 

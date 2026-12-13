@@ -1,10 +1,7 @@
 #pragma once
 
-// Official Seeed_GFX target: XIAO ePaper Display Board EE04 with the
-// 7.3-inch 800 x 480 Spectra 6 panel (P073_SP6).
-#define BOARD_SCREEN_COMBO 509
-#define USE_XIAO_EPAPER_DISPLAY_BOARD_EE04
-
+// Panel driver: Seeed_GFX2, Seeed_ePaper_7INCH3_C (EE04 / P073_SP6).
+// Selected explicitly by the sketch; no library-wide setup file needed.
 // These values must match the display profile selected in the Home Assistant App.
 #define PHOTO_FRAME_DISPLAY_MODEL "spectra_7_3_ee04"
 #define PHOTO_FRAME_DEVICE_PREFIX "ee04-"

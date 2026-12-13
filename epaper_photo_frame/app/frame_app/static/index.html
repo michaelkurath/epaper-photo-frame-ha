@@ -161,6 +161,12 @@
         <div><div class="label">Letzter Kontakt</div><div class="value" data-field="contact"></div></div>
         <div><div class="label">Letzte Bildaktualisierung</div><div class="value" data-field="display"></div></div>
         <div data-field="wake-card" hidden><div class="label">Nächstes Aufwachen (ca.)</div><div class="value" data-field="wake"></div></div>
+        <div data-field="battery-card" hidden>
+          <div class="label">Letzte Akkuspannung</div>
+          <div class="value" data-field="battery">Noch kein Messwert</div>
+          <div class="label" data-field="battery-time" hidden></div>
+          <div class="label" data-field="battery-help" hidden>USB kann den Messwert beeinflussen.</div>
+        </div>
       </div>
       <p class="label frame-status-alert error" data-field="error" hidden></p>
     </article>
@@ -243,6 +249,7 @@
     return `${fallback} (HTTP ${response.status})`;
   }
   let readingFrameStatus = false;
+  const voltageFormat = new Intl.NumberFormat('de-CH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   function reportLabel(device, serverTime) {
     if (device.status === 'sleeping') {
       if (device.estimated_wake_at && serverTime > device.estimated_wake_at + 15 * 60)
@@ -271,6 +278,17 @@
         if (device.estimated_wake_at) {
           field('wake-card').hidden = false;
           field('wake').textContent = asDate(device.estimated_wake_at);
+        }
+        const hasBatteryReading = Number.isInteger(device.battery_mv) &&
+          device.battery_mv >= 2500 && device.battery_mv <= 4350 && device.battery_read_at > 0;
+        if (hasBatteryReading || device.device_id.startsWith('ee04-')) {
+          field('battery-card').hidden = false;
+          if (hasBatteryReading) {
+            field('battery').textContent = voltageFormat.format(device.battery_mv / 1000) + ' V';
+            field('battery-time').textContent = 'Gemeldet: ' + asDate(device.battery_read_at);
+            field('battery-time').hidden = false;
+            field('battery-help').hidden = false;
+          }
         }
         if (device.last_error_at) {
           field('error').hidden = false;
