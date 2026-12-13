@@ -11,7 +11,7 @@ from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline, RENDER_CACHE_VERSION
 from frame_app.models import StoredPhoto
 from frame_app.sources.base import PhotoSource
-from frame_app.storage import Catalogue
+from frame_app.storage import Catalogue, DISPLAYED_PHOTO_KEY
 
 
 class FrameService:
@@ -97,23 +97,26 @@ class FrameService:
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             raise ValueError("focus coordinates must be between 0 and 1")
         async with self._frame_lock:
-            photo = await self._current_photo()
+            photo = self._preview_photo()
+            if photo is None:
+                raise LookupError("No cached photo is available")
             self.catalogue.set_focus(photo.id, x, y)
             return (x, y)
 
     async def clear_focus(self) -> None:
         async with self._frame_lock:
-            photo = await self._current_photo()
+            photo = self._preview_photo()
+            if photo is None:
+                raise LookupError("No cached photo is available")
             self.catalogue.clear_focus(photo.id)
 
-    async def _current_photo(self) -> StoredPhoto:
-        photo_id = self.catalogue.get_state("current_photo_id")
-        photo = self.catalogue.get_photo(photo_id) if photo_id else None
-        if photo is None:
-            photo = self.catalogue.preview_photo()
-        if photo is None:
-            raise LookupError("No cached photo is available")
-        return photo
+    def _cursor_photo(self, key: str) -> StoredPhoto | None:
+        photo_id = self.catalogue.get_state(key)
+        return self.catalogue.get_photo(photo_id, active_only=True) if photo_id else None
+
+    def _preview_photo(self) -> StoredPhoto | None:
+        return (self._cursor_photo("preview_photo_id") or self._cursor_photo(DISPLAYED_PHOTO_KEY)
+                or self.catalogue.preview_photo())
 
     @staticmethod
     def _download_url(source_url: str) -> str:
@@ -186,54 +189,70 @@ class FrameService:
                 raise
             return self.status()
 
-    async def next_frame(self) -> tuple[StoredPhoto, Path, Path]:
+    async def preview_frame(self, mode: str | None = None) -> tuple[StoredPhoto, Path, Path]:
         async with self._frame_lock:
-            photo = self.catalogue.choose_next()
+            photo = self._preview_photo()
+            if mode:
+                photo = self.catalogue.browse_photo(photo.id if photo else None, mode)
             if photo is None:
                 raise LookupError("No cached photo is available")
             png, raw = await self._ensure_render(photo)
-            self.catalogue.mark_shown(photo.id)
+            if mode:
+                self.catalogue.set_state("preview_photo_id", photo.id)
             return photo, png, raw
 
-    async def random_frame(self) -> tuple[StoredPhoto, Path, Path]:
+    async def slideshow_preview(self, slot: str, expected_photo_id: str) -> Path:
         async with self._frame_lock:
-            photo = self.catalogue.choose_random()
+            photo_id = self.catalogue.slideshow()[f"{slot}_photo_id"]
+            if photo_id != expected_photo_id:
+                raise LookupError("The slideshow has changed")
+            photo = self.catalogue.get_photo(expected_photo_id)
             if photo is None:
-                raise LookupError("No cached photo is available")
-            png, raw = await self._ensure_render(photo)
-            self.catalogue.mark_shown(photo.id)
-            return photo, png, raw
+                raise LookupError("No photo is available")
+            if self.catalogue.get_photo(photo.id, active_only=True) is None:
+                # A removed photo can still be on the hardware, but don't
+                # download it again just to show a dashboard thumbnail.
+                _, png, _ = self._paths(photo.id)
+                if png.exists():
+                    return png
+                raise LookupError("The last displayed photo is unavailable")
+            png, _ = await self._ensure_render(photo)
+            return png
 
-    async def previous_frame(self) -> tuple[StoredPhoto, Path, Path]:
+    async def device_frame(self, *, advance: bool, raw: bool, simulator: bool) -> tuple[str, Path]:
         async with self._frame_lock:
-            photo = self.catalogue.choose_previous()
-            if photo is None:
-                raise LookupError("No previous photo is available")
-            png, raw = await self._ensure_render(photo)
-            self.catalogue.mark_shown(photo.id)
-            return photo, png, raw
+            if simulator:
+                photo = self._cursor_photo("simulator_photo_id")
+                if advance or photo is None:
+                    photo = self.catalogue.browse_photo(photo.id if photo else None, "next")
+                if photo is None:
+                    raise LookupError("No cached photo is available")
+                png, packed = await self._ensure_render(photo)
+                self.catalogue.set_state("simulator_photo_id", photo.id)
+                return photo.id, packed if raw else png
 
-    async def current_frame(self) -> tuple[StoredPhoto, Path, Path]:
-        async with self._frame_lock:
-            photo = await self._current_photo()
-            png, raw = await self._ensure_render(photo)
-            return photo, png, raw
-
-    async def queued_frame(self) -> tuple[str, Path] | None:
-        async with self._frame_lock:
-            pending = self.catalogue.queued_photo()
-            if pending is None:
-                return None
-            photo = self.catalogue.get_photo(pending["photo_id"])
-            if photo is None:
-                return None
-            _, raw = await self._ensure_render(photo)
-            if self.catalogue.queued_photo() != pending:
-                return None
-            return pending["delivery_id"], raw
+            for _ in range(3):
+                plan = self.catalogue.slideshow()
+                if not advance and plan["next_mode"] == "automatic":
+                    photo = (self._cursor_photo(DISPLAYED_PHOTO_KEY)
+                             or self._cursor_photo("current_photo_id"))
+                    if photo is not None:
+                        png, packed = await self._ensure_render(photo)
+                        if self.catalogue.queued_photo() is None:
+                            return photo.id, packed if raw else png
+                        continue
+                photo_id, delivery = plan["next_photo_id"], plan["delivery_id"]
+                photo = self.catalogue.get_photo(photo_id, active_only=True) if photo_id else None
+                if photo is None or not delivery:
+                    raise LookupError("No cached photo is available")
+                png, packed = await self._ensure_render(photo)
+                if self.catalogue.issue_photo(photo.id, delivery, str(plan["next_mode"])):
+                    return delivery, packed if raw else png
+            raise LookupError("The slideshow changed; retry the request")
 
     def status(self) -> dict[str, object]:
         status = self.catalogue.status()
+        preview = self._preview_photo()
         status.update(
             {
                 "display_model": self.settings.display_model,
@@ -245,9 +264,7 @@ class FrameService:
                 "dither": self.settings.dither,
                 "dither_strength": self.settings.dither_strength,
                 "focus_point": (
-                    self.catalogue.get_focus(photo_id)
-                    if (photo_id := self.catalogue.get_state("current_photo_id"))
-                    else None
+                    self.catalogue.get_focus(preview.id) if preview else None
                 ),
             }
         )
