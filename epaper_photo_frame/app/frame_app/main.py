@@ -16,8 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
 from frame_app.image_pipeline import ImagePipeline
-from frame_app.service import FrameService
-from frame_app.sources.google_photos import GooglePhotosPublicAlbum
+from frame_app.service import FrameService, SecondAlbumValidationError
+from frame_app.sources.google_photos import GooglePhotosError, GooglePhotosPublicAlbum
 from frame_app.storage import Catalogue
 
 
@@ -177,7 +177,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.7",
+    version="0.6.8",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -241,8 +241,32 @@ async def sync_now(current: FrameService = Depends(_service)) -> JSONResponse:
     try:
         result = await current.sync()
         return JSONResponse(result)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: sync failed") from exc
+    except GooglePhotosError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# Only the authenticated Home Assistant Ingress can configure the second album.
+# Share links are write-only; status responses expose no share keys or URLs.
+@app.put("/api/albums/second")
+async def save_second_album(
+    current: FrameService = Depends(_service), payload: object = Body(...),
+) -> dict[str, object]:
+    if not isinstance(payload, dict) or set(payload) != {"url"} or not isinstance(payload["url"], str):
+        raise HTTPException(status_code=422, detail="Bitte einen Google-Fotos-Freigabelink eingeben.")
+    try:
+        return await current.save_second_album(payload["url"])
+    except SecondAlbumValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except GooglePhotosError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Album nicht lesbar. Der bisherige Link und seine Fotos bleiben unverändert.",
+        ) from exc
+
+
+@app.delete("/api/albums/second")
+async def remove_second_album(current: FrameService = Depends(_service)) -> dict[str, object]:
+    return await current.remove_second_album()
 
 
 @app.get("/api/photo-queue")

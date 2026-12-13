@@ -17,7 +17,7 @@ perform this copy when `local_apps` is mounted as a normal directory.
 
 ## Required options
 
-- `album_url`: the public Google Photos share link.
+- `album_url`: the first Google Photos album share link. A second is optional and configured in the dashboard.
 - `api_token`: a random secret with at least 16 characters. The same token will
   later be entered in the ESP32 firmware configuration.
 
@@ -83,9 +83,15 @@ panel.
 
 - **Fotos** opens first. It shows the current and next photos, photo picking,
   manual focus, the queue, and the physical frame status.
-- **Alben** shows the configured Google Photos album, photo counts and sync
-  status. Use **Album jetzt synchronisieren** here to refresh it manually.
-  This view still uses the single source configured in the app.
+- **Alben** shows both Google Photos albums, their counts and last successful
+  sync. Paste a share link and choose **Zweites Album hinzufügen** to add a
+  second album. Both albums feed one rotation; identical Google Photos item
+  IDs appear once. **Jetzt synchronisieren** checks both albums. If one fails,
+  it keeps its last readable photos and the other album can still update.
+  Replacing a link first checks the new album. Removing it takes photos
+  supplied only by that album out of rotation; it does not delete anything in
+  Google Photos. The link is stored locally by the app and is not returned by
+  the status API. No ESP32 firmware update is needed.
 - **Einstellungen** contains the display profile, photo adjustments and
   schedule. Select **Anzeige übernehmen** to apply picture settings and
   **Zur Fotovorschau** to see the result.
@@ -139,7 +145,7 @@ confirmed. To override one refresh, browse to a photo and choose
 **Dieses Foto als Nächstes anzeigen**. **Zurück zu Automatisch** cancels the
 manual choice; a download already in progress cannot be recalled. Automatic
 rotation resumes after a manual choice is displayed. An album sync removes a
-pending photo if it is no longer in the album. Previewing and simulation don't
+pending photo if it is no longer in either configured album. Previewing and simulation don't
 consume the plan, wake the hardware early, or bypass the night pause.
 
 RESET normally redraws the current photo; it shows a pending manual override
@@ -207,7 +213,7 @@ commissioning steps.
 
 ## Privacy and limitations
 
-Anyone with the Google Photos share link can view that album. Google does not
+Anyone with a Google Photos share link can view that album. Paste links only into the private Home Assistant dashboard or configuration, not into this repository or its issue tracker. Google does not
 offer a supported API for reading arbitrary shared albums, so the source adapter
 uses Google's public web endpoint. It is isolated behind `PhotoSource`; if
 Google changes the endpoint, only that adapter should need an update.
