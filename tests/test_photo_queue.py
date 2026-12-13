@@ -35,8 +35,16 @@ async def request(method, path, *, payload=None, device=False, simulator=False):
         "headers": headers, "server": ("testserver", 80),
     }
     events = []
+    request_sent = False
+    response_complete = asyncio.Event()
 
     async def receive():
+        nonlocal request_sent
+        if request_sent:
+            # File responses may listen for a client disconnect while streaming.
+            await response_complete.wait()
+            return {"type": "http.disconnect"}
+        request_sent = True
         return {
             "type": "http.request",
             "body": json.dumps(payload).encode() if payload is not None else b"",
@@ -45,6 +53,8 @@ async def request(method, path, *, payload=None, device=False, simulator=False):
 
     async def send(event):
         events.append(event)
+        if event["type"] == "http.response.body" and not event.get("more_body", False):
+            response_complete.set()
 
     await app(scope, receive, send)
     body = b"".join(event.get("body", b"") for event in events)
