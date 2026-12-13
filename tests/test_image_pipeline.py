@@ -1,4 +1,5 @@
 from io import BytesIO
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -31,6 +32,65 @@ def source_image() -> bytes:
 
 
 class ImagePipelineTests(unittest.TestCase):
+    def test_fill_centres_a_high_face_without_adding_borders(self) -> None:
+        image = Image.new("RGB", (400, 600), "blue")
+        detector = lambda _: [(0.25, 0.08, 0.75, 0.34)]
+        pipeline = ImagePipeline((800, 480), fit_mode="cover", face_detector=detector)
+        crop = pipeline._crop_box(image)
+        self.assertLessEqual(crop[1], 0.08 * 600)
+        self.assertGreaterEqual(crop[3], 0.34 * 600)
+        self.assertEqual(crop[3] - crop[1], 240)
+        fitted, mapping = pipeline._fit_with_mapping(image)
+        self.assertEqual(fitted.size, (800, 480))
+        self.assertEqual(mapping[4:], [0, 0, 1, 1])
+
+    def test_smart_zooms_out_only_enough_to_keep_group_faces(self) -> None:
+        image = Image.new("RGB", (560, 320), "blue")
+        faces = [(0.10, 0.25, 0.24, 0.60), (0.75, 0.28, 0.87, 0.63)]
+        pipeline = ImagePipeline((480, 800), fit_mode="smart", face_detector=lambda _: faces)
+        x0, _, x1, _ = pipeline._crop_box(image)
+        self.assertLessEqual(x0, round(.10 * image.width))
+        self.assertGreaterEqual(x1, round(.87 * image.width))
+        self.assertLess(x1 - x0, image.width)
+        self.assertGreater(x1 - x0, 480 / 800 * image.height / .85)
+
+    def test_smart_preserves_a_tall_photo_if_no_face_can_be_found(self) -> None:
+        image = Image.new("RGB", (360, 640), "blue")
+        pipeline = ImagePipeline((800, 480), fit_mode="smart", face_detector=lambda _: [])
+        self.assertEqual(pipeline._crop_box(image), (0, 0, 360, 640))
+        _, mapping = pipeline._fit_with_mapping(image)
+        self.assertEqual(mapping[:4], [0, 0, 1, 1])
+        self.assertGreater(mapping[4], 0)
+
+    def test_fill_honours_an_explicit_manual_focus_without_face_detection(self) -> None:
+        image = Image.new("RGB", (400, 600), "blue")
+        with patch.object(ImagePipeline, "_detect_faces_opencv", side_effect=AssertionError("unexpected face detection")):
+            pipeline = ImagePipeline((800, 480), fit_mode="cover", focus_point=(.5, .82))
+            self.assertEqual(pipeline._crop_box(image), (0, 360, 400, 600))
+
+    def test_preview_mapping_describes_the_exact_crop_and_letterbox(self) -> None:
+        image = Image.new("RGB", (400, 600), "blue")
+        source = BytesIO()
+        image.save(source, "PNG")
+        pipeline = ImagePipeline((800, 480), fit_mode="smart", focus_point=(.5, .25))
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "frame.png"
+            pipeline.render_png(source.getvalue(), output)
+            mapping = json.loads(pipeline.preview_mapping(output))
+            self.assertEqual(mapping[:2], [0, 9 / 600])
+            self.assertLess(mapping[3], .5)
+            self.assertGreater(mapping[4], 0)
+            self.assertEqual(mapping[5], 0)
+            self.assertEqual(mapping[7], 1)
+
+    def test_rotated_detection_maps_back_to_the_original_coordinates(self) -> None:
+        box = ImagePipeline._unrotate_box((70, 70, 100, 100), (200, 160), (240, 240), 22)
+        x0, y0, x1, y1 = box
+        self.assertAlmostEqual((x0 + x1) / 2, .5)
+        self.assertAlmostEqual((y0 + y1) / 2, .5)
+        self.assertGreater(x1 - x0, .5)
+        self.assertGreater(y1 - y0, .625)
+
     def test_renders_exact_dimensions_and_palette(self) -> None:
         with TemporaryDirectory() as temporary:
             pipeline = ImagePipeline((120, 160), fit_mode="contain", dither=True)

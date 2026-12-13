@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.5 - 2026-12-13
+
+- Use detected faces or a manual focus in borderless Fill. Smart Crop can
+  zoom out to keep faces and avoid destructive crops when detection fails.
+- Use the original photo coordinates for manual focus, even after zooming or
+  adding borders. Explain the three crop modes in the dashboard.
+
 ## 0.6.4 - 2026-12-13
 
 - Show the last confirmed frame photo and the next planned photo side by side.

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from io import BytesIO
+from math import ceil, cos, floor, radians, sin
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps, PngImagePlugin
 
 
 FaceBox = tuple[float, float, float, float]
@@ -25,7 +27,8 @@ SPECTRA6_PALETTE: tuple[tuple[int, int, int], ...] = (
 # the target display, and then removes only enough material to reach it.
 SMART_DEFAULT_UNUSED_PERCENT = 15
 DITHER_DEFAULT_STRENGTH = 50
-RENDER_CACHE_VERSION = "quality-v1"
+RENDER_CACHE_VERSION = "quality-v2-smart-framing"
+PREVIEW_MAPPING_KEY = "frame_preview_mapping"
 
 
 def _pixel_values(image: Image.Image):
@@ -98,76 +101,137 @@ class ImagePipeline:
                 (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
                 Image.Resampling.LANCZOS,
             )
-            gray = cv2.cvtColor(np.asarray(sample), cv2.COLOR_RGB2GRAY)
-            detected = classifier.detectMultiScale(
-                gray, scaleFactor=1.1, minNeighbors=5, minSize=(28, 28)
-            )
-            return [
-                (
-                    x / sample.width,
-                    y / sample.height,
-                    (x + w) / sample.width,
-                    (y + h) / sample.height,
+            gray = ImageOps.grayscale(sample)
+            for angle in (0, -22, 22):
+                rotated = gray if angle == 0 else gray.rotate(
+                    angle, Image.Resampling.BILINEAR, expand=True
                 )
-                for x, y, w, h in detected
-            ]
+                detected = classifier.detectMultiScale(
+                    np.asarray(rotated), scaleFactor=1.1, minNeighbors=5, minSize=(28, 28)
+                )
+                if len(detected):
+                    return [
+                        ImagePipeline._unrotate_box(box, sample.size, rotated.size, angle)
+                        for box in detected
+                    ]
+            return []
         except Exception:
             # Face detection is an enhancement. Smart Crop must still fall back
             # to detail analysis if a platform OpenCV build cannot run it.
             return []
 
     @staticmethod
+    def _unrotate_box(
+        box, original: tuple[int, int], rotated: tuple[int, int], angle: int,
+    ) -> FaceBox:
+        """Return the detected rectangle in EXIF-oriented source coordinates."""
+        x, y, w, h = box
+        a = radians(angle)
+        c, s = cos(a), sin(a)
+        width, height = original
+        cx, cy = rotated[0] / 2, rotated[1] / 2
+        points = []
+        for u, v in ((x, y), (x + w, y), (x, y + h), (x + w, y + h)):
+            u, v = u - cx, v - cy
+            points.append(((c * u - s * v + width / 2) / width,
+                           (s * u + c * v + height / 2) / height))
+        return (
+            max(0.0, min(x for x, _ in points)), max(0.0, min(y for _, y in points)),
+            min(1.0, max(x for x, _ in points)), min(1.0, max(y for _, y in points)),
+        )
+
+    @staticmethod
     def _detail_focus(image: Image.Image) -> tuple[float, float]:
         sample = ImageOps.grayscale(image).resize((64, 64), Image.Resampling.LANCZOS)
-        edges = sample.filter(ImageFilter.FIND_EDGES)
+        # FIND_EDGES leaves the outer pixels unchanged. Ignore that artificial
+        # border so bright edges of the original don't pull the crop off target.
+        edges = sample.filter(ImageFilter.FIND_EDGES).crop((1, 1, 63, 63))
         values = list(_pixel_values(edges))
         total = sum(values)
         if total <= 0:
             return (0.5, 0.5)
-        x = sum((index % 64 + 0.5) * value for index, value in enumerate(values)) / total
-        y = sum((index // 64 + 0.5) * value for index, value in enumerate(values)) / total
+        x = sum((index % 62 + 1.5) * value for index, value in enumerate(values)) / total
+        y = sum((index // 62 + 1.5) * value for index, value in enumerate(values)) / total
         return (x / 64, y / 64)
 
-    def _smart_crop(self, image: Image.Image) -> Image.Image:
-        target_ratio = self.dimensions[0] / self.dimensions[1]
-        source_ratio = image.width / image.height
-        contained_coverage = min(source_ratio, target_ratio) / max(
-            source_ratio, target_ratio
-        )
-        if contained_coverage >= self.smart_target_coverage:
-            return self._contain(self._enhance(image))
+    @staticmethod
+    def _face_region(image: Image.Image, faces: list[FaceBox], padded: bool) -> tuple[int, int, int, int]:
+        bounds = []
+        for x0, y0, x1, y1 in faces:
+            w, h = x1 - x0, y1 - y0
+            if padded:
+                x0, y0, x1, y1 = x0 - .20 * w, y0 - .38 * h, x1 + .20 * w, y1 + .22 * h
+            bounds.append((max(0, floor(x0 * image.width)), max(0, floor(y0 * image.height)),
+                           min(image.width, ceil(x1 * image.width)), min(image.height, ceil(y1 * image.height))))
+        return (min(b[0] for b in bounds), min(b[1] for b in bounds),
+                max(b[2] for b in bounds), max(b[3] for b in bounds))
 
-        if source_ratio > target_ratio:
-            crop_height = image.height
-            crop_width = crop_height * target_ratio / self.smart_target_coverage
+    @staticmethod
+    def _crop_origin(size: int, length: int, point: float, before: int, after: int) -> int:
+        low = max(0, after - length)
+        high = min(size - length, before)
+        return min(max(round(point - length / 2), low), high)
+
+    def _crop_box(self, image: Image.Image) -> tuple[int, int, int, int]:
+        width, height = image.size
+        if self.fit_mode == "contain":
+            return (0, 0, width, height)
+        w, h = self.dimensions
+        coverage = self.smart_target_coverage if self.fit_mode == "smart" else 1.0
+        target_ratio = w / h
+        if width / height > target_ratio:
+            crop_w, crop_h = min(width, max(1, round(height * target_ratio / coverage))), height
         else:
-            crop_width = image.width
-            crop_height = crop_width / (target_ratio * self.smart_target_coverage)
+            crop_w, crop_h = width, min(height, max(1, round(width / (target_ratio * coverage))))
+        if (crop_w, crop_h) == image.size:
+            return (0, 0, width, height)
+        if self.focus_point is not None:
+            fx, fy = self.focus_point
+            x = self._crop_origin(width, crop_w, fx * width, width, 0)
+            y = self._crop_origin(height, crop_h, fy * height, height, 0)
+            return (x, y, x + crop_w, y + crop_h)
 
-        faces = self.face_detector(image)
-        use_contain = False
-        if self.focus_point:
-            focus_x, focus_y = self.focus_point
-        elif faces:
-            left = max(0.0, min(box[0] for box in faces) - 0.08)
-            top = max(0.0, min(box[1] for box in faces) - 0.12)
-            right = min(1.0, max(box[2] for box in faces) + 0.08)
-            bottom = min(1.0, max(box[3] for box in faces) + 0.16)
-            focus_x, focus_y = ((left + right) / 2, (top + bottom) / 2)
-            required_width = (right - left) * image.width
-            required_height = (bottom - top) * image.height
-            use_contain = required_width > crop_width or required_height > crop_height
+        faces = [
+            face for face in self.face_detector(image)
+            if 0 <= face[0] < face[2] <= 1 and 0 <= face[1] < face[3] <= 1
+        ]
+        if faces:
+            region = self._face_region(image, faces, padded=True)
+            if self.fit_mode == "smart":
+                # Zoom out only as far as needed, rather than cutting faces or
+                # immediately falling back to the entire original.
+                crop_w = max(crop_w, region[2] - region[0])
+                crop_h = max(crop_h, region[3] - region[1])
+            elif not self._region_fits(region, crop_w, crop_h):
+                # Fill remains borderless. Try all faces without padding first,
+                # then centre on the largest rather than a gap between faces.
+                region = self._face_region(image, faces, padded=False)
+                if not self._region_fits(region, crop_w, crop_h):
+                    largest = max(faces, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+                    region = self._face_region(image, [largest], padded=False)
+            x0, y0, x1, y1 = region
+            face_x, face_y = (x0 + x1) / 2, (y0 + y1) / 2
+            if self._region_fits(region, crop_w, crop_h):
+                x = self._crop_origin(width, crop_w, face_x, x0, x1)
+                y = self._crop_origin(height, crop_h, face_y, y0, y1)
+                return (x, y, x + crop_w, y + crop_h)
+            fx, fy = face_x / width, (y0 + .4 * (y1 - y0)) / height
+        elif self.fit_mode == "smart":
+            # If Smart has no reliable face and a tight crop would discard
+            # almost half the photo, preserve the original. This matters for
+            # tilted heads, drawings and subjects the detector cannot see.
+            if coverage < 1.0 and min(crop_w / width, crop_h / height) < .55:
+                return (0, 0, width, height)
+            fx, fy = self._detail_focus(image)
         else:
-            focus_x, focus_y = self._detail_focus(image)
+            fx, fy = .5, .42 if height > width and crop_h < .72 * height else .5
+        x = self._crop_origin(width, crop_w, fx * width, width, 0)
+        y = self._crop_origin(height, crop_h, fy * height, height, 0)
+        return (x, y, x + crop_w, y + crop_h)
 
-        if use_contain:
-            return self._contain(self._enhance(image))
-        left_px = min(max(focus_x * image.width - crop_width / 2, 0), image.width - crop_width)
-        top_px = min(max(focus_y * image.height - crop_height / 2, 0), image.height - crop_height)
-        cropped = image.crop(
-            (round(left_px), round(top_px), round(left_px + crop_width), round(top_px + crop_height))
-        )
-        return self._contain(self._enhance(cropped))
+    @staticmethod
+    def _region_fits(region: tuple[int, int, int, int], width: int, height: int) -> bool:
+        return region[2] - region[0] <= width and region[3] - region[1] <= height
 
     @staticmethod
     def _enhance(image: Image.Image) -> Image.Image:
@@ -175,54 +239,63 @@ class ImagePipeline:
         enhanced = ImageEnhance.Contrast(enhanced).enhance(1.06)
         return ImageEnhance.Color(enhanced).enhance(1.04)
 
-    def _contain(self, image: Image.Image) -> Image.Image:
-        contained = ImageOps.contain(
-            image, self.dimensions, method=Image.Resampling.LANCZOS
-        )
-        canvas = Image.new("RGB", self.dimensions, SPECTRA6_PALETTE[0])
-        position = (
-            (self.dimensions[0] - contained.width) // 2,
-            (self.dimensions[1] - contained.height) // 2,
-        )
-        canvas.paste(contained, position)
-        return canvas
+    def _fit_with_mapping(self, image: Image.Image) -> tuple[Image.Image, list[float]]:
+        image = ImageOps.exif_transpose(image).convert("RGB")
+        crop = self._crop_box(image)
+        cropped = image.crop(crop)
+        if self.fit_mode == "cover":
+            fitted = self._enhance(cropped.resize(self.dimensions, Image.Resampling.LANCZOS))
+            x, y = 0, 0
+            content_width, content_height = self.dimensions
+        else:
+            contained = ImageOps.contain(
+                self._enhance(cropped), self.dimensions, method=Image.Resampling.LANCZOS
+            )
+            content_width, content_height = contained.size
+            x = (self.dimensions[0] - content_width) // 2
+            y = (self.dimensions[1] - content_height) // 2
+            fitted = Image.new("RGB", self.dimensions, SPECTRA6_PALETTE[0])
+            fitted.paste(contained, (x, y))
+
+        w, h = self.dimensions
+        mapping = [crop[0] / image.width, crop[1] / image.height,
+                   crop[2] / image.width, crop[3] / image.height,
+                   x / w, y / h, (x + content_width) / w, (y + content_height) / h]
+        return fitted, mapping
 
     def _fit(self, image: Image.Image) -> Image.Image:
-        image = ImageOps.exif_transpose(image).convert("RGB")
-        if self.fit_mode == "smart":
-            return self._smart_crop(image)
-        if self.fit_mode == "cover":
-            return self._enhance(
-                ImageOps.fit(
-                    image,
-                    self.dimensions,
-                    method=Image.Resampling.LANCZOS,
-                    centering=(0.5, 0.5),
-                )
-            )
-        return self._contain(self._enhance(image))
+        return self._fit_with_mapping(image)[0]
 
     def quantize(self, source: bytes) -> Image.Image:
         with Image.open(BytesIO(source)) as opened:
-            fitted = self._fit(opened)
+            fitted, mapping = self._fit_with_mapping(opened)
+        palette = self._palette_image()
         if not self.dither or self.dither_strength == 0:
-            return fitted.quantize(
-                palette=self._palette_image(), dither=Image.Dither.NONE
-            )
-        if self.dither_strength < 100:
-            nearest = fitted.quantize(
-                palette=self._palette_image(), dither=Image.Dither.NONE
-            ).convert("RGB")
-            fitted = Image.blend(nearest, fitted, self.dither_strength / 100)
-        return fitted.quantize(
-            palette=self._palette_image(), dither=Image.Dither.FLOYDSTEINBERG
-        )
+            result = fitted.quantize(palette=palette, dither=Image.Dither.NONE)
+        else:
+            if self.dither_strength < 100:
+                nearest = fitted.quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB")
+                fitted = Image.blend(nearest, fitted, self.dither_strength / 100)
+            result = fitted.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+        result.info[PREVIEW_MAPPING_KEY] = json.dumps(mapping, separators=(",", ":"))
+        return result
+
+    @staticmethod
+    def preview_mapping(png_path: Path) -> str | None:
+        try:
+            with Image.open(png_path) as image:
+                value = image.info.get(PREVIEW_MAPPING_KEY)
+                return value if isinstance(value, str) else None
+        except OSError:
+            return None
 
     def render_png(self, source: bytes, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         image = self.quantize(source)
         temporary = destination.with_suffix(destination.suffix + ".tmp")
-        image.save(temporary, format="PNG", optimize=True)
+        metadata = PngImagePlugin.PngInfo()
+        metadata.add_text(PREVIEW_MAPPING_KEY, image.info[PREVIEW_MAPPING_KEY])
+        image.save(temporary, format="PNG", optimize=True, pnginfo=metadata)
         temporary.replace(destination)
 
     @staticmethod

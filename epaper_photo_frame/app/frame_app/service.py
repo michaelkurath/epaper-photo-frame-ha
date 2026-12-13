@@ -93,21 +93,21 @@ class FrameService:
             self.catalogue.set_state("display_dither", str(dither_strength > 0).lower())
             self.catalogue.set_state("display_dither_strength", str(dither_strength))
 
-    async def set_focus(self, x: float, y: float) -> tuple[float, float]:
+    async def set_focus(self, x: float, y: float, *, photo_id: str | None = None) -> tuple[float, float]:
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             raise ValueError("focus coordinates must be between 0 and 1")
         async with self._frame_lock:
             photo = self._preview_photo()
-            if photo is None:
-                raise LookupError("No cached photo is available")
+            if photo is None or (photo_id is not None and photo.id != photo_id):
+                raise LookupError("The previewed photo is no longer selected")
             self.catalogue.set_focus(photo.id, x, y)
             return (x, y)
 
-    async def clear_focus(self) -> None:
+    async def clear_focus(self, *, photo_id: str | None = None) -> None:
         async with self._frame_lock:
             photo = self._preview_photo()
-            if photo is None:
-                raise LookupError("No cached photo is available")
+            if photo is None or (photo_id is not None and photo.id != photo_id):
+                raise LookupError("The previewed photo is no longer selected")
             self.catalogue.clear_focus(photo.id)
 
     def _cursor_photo(self, key: str) -> StoredPhoto | None:
