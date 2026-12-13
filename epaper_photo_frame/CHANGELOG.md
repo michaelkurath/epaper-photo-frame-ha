@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.7 - 2026-12-13
+
+- Split the dashboard into Fotos, Alben, Einstellungen and Tests. Keep the
+  current/next photos and queue on the default tab.
+- Move album sync and display settings into their own tabs. Stop automatic
+  simulator cycles when leaving Tests. No photo sources or device API changes.
+
 ## 0.6.6 - 2026-12-13
 
 - Show the last reported EE04 battery voltage with its own timestamp.
