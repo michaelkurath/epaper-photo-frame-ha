@@ -46,6 +46,18 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn('reportStatus("awake", "", "", millis() - started, batteryMv)', source)
         self.assertNotIn('"battery_percent"', source)
 
+    def test_ee04_routes_key1_wake_and_usb_press_through_the_same_cycle(self) -> None:
+        source = (EE04 / "ee04_photo_frame.ino").read_text(encoding="utf-8")
+        self.assertIn("kNextButtonPin = GPIO_NUM_2", source)
+        self.assertIn("esp_sleep_get_ext1_wakeup_status() & kNextButtonMask", source)
+        self.assertIn("esp_sleep_enable_timer_wakeup", source)
+        self.assertIn("else if (esp_sleep_enable_ext1_wakeup_io", source)
+        self.assertIn("gNextButton.update", source)
+        self.assertIn("runCycle(photo_frame::FrameTrigger::nextButton)", source)
+        self.assertIn("photo_frame::shouldAdvance(trigger, gHasDisplayedFrame)", source)
+        self.assertLess(source.index("if (isNightNow(config, sleepSeconds))"),
+                        source.index("const FrameResult frame = downloadFrame(config, advance)"))
+
     def test_all_device_api_routes_are_present(self) -> None:
         for folder in (EE02, EE04):
             source = (folder / f"{folder.name}.ino").read_text(encoding="utf-8")

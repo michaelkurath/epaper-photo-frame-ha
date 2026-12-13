@@ -125,8 +125,10 @@ pending photo if it is no longer in the album. Previewing and simulation don't
 consume the plan, wake the hardware early, or bypass the night pause.
 
 RESET normally redraws the current photo; it shows a pending manual override
-instead when outside the night pause. The ePaper firmware does not need an
-update for these dashboard features.
+instead when outside the night pause. The dashboard features do not require
+a firmware update. EE04 firmware 0.2.3-ha additionally makes the physical
+**KEY1** button request the queued or next automatic photo. KEY1 respects
+the night pause and works from timer deep sleep or the USB bench mode.
 
 ## Controller simulator
 

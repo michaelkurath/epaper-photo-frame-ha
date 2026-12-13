@@ -6,11 +6,13 @@
 #include <Seeed_GFX.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <driver/rtc_io.h>
 #include <sys/time.h>
 #include <time.h>
 
 #include "firmware_core.h"
 #include "battery_voltage.h"
+#include "next_button.h"
 
 #if !defined(PHOTO_FRAME_DISPLAY_MODEL) || !defined(PHOTO_FRAME_DEVICE_PREFIX) || \
     !defined(PHOTO_FRAME_HARDWARE_NAME) || !defined(PHOTO_FRAME_PORTRAIT_WIDTH) || \
@@ -28,9 +30,13 @@
 #define ENABLE_BATTERY_TELEMETRY false
 #endif
 
+#ifndef ENABLE_NEXT_BUTTON
+#define ENABLE_NEXT_BUTTON true
+#endif
+
 namespace {
 
-constexpr char kFirmwareVersion[] = "0.2.2-ha";
+constexpr char kFirmwareVersion[] = "0.2.3-ha";
 constexpr std::uint32_t kWifiTimeoutMs = 30000;
 constexpr std::uint32_t kHttpTimeoutMs = 45000;
 constexpr std::uint32_t kErrorRetrySeconds = 15 * 60;
@@ -38,6 +44,16 @@ constexpr std::uint32_t kMinimumSleepSeconds = 60;
 constexpr std::uint32_t kMaximumSleepSeconds = 7 * 24 * 60 * 60;
 
 RTC_DATA_ATTR bool gHasDisplayedFrame = false;
+
+#if ENABLE_NEXT_BUTTON
+// Seeed EE04 v1.2 PCB label KEY1 (the first key by the charge LED).
+// Active-low GPIO2 / D1, separate from the wired RESET switch.
+constexpr gpio_num_t kNextButtonPin = GPIO_NUM_2;
+constexpr std::uint64_t kNextButtonMask = 1ULL << kNextButtonPin;
+#if !ENABLE_DEEP_SLEEP
+photo_frame::NextButton gNextButton;
+#endif
+#endif
 
 constexpr auto kPanel = Seeed_Product::Seeed_ePaper_7INCH3_C;
 Seeed_GFX epaper(kPanel);
@@ -79,6 +95,7 @@ void addAuthorization(HTTPClient& http) {
 }
 
 bool connectWifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -401,6 +418,26 @@ bool reportStatus(const char* status, const String& frameId, const String& detai
   return response == HTTP_CODE_OK;
 }
 
+#if ENABLE_NEXT_BUTTON && ENABLE_DEEP_SLEEP
+bool nextButtonReleasedForSleep() {
+  // Do not arm a low-level wake source against a held or stuck switch.
+  // Require a stable release, but keep the wait bounded and retain timer wake.
+  constexpr std::uint32_t kMaxReleaseWaitMs = 350;
+  const std::uint32_t started = millis();
+  std::uint32_t lastLow = started;
+  while (millis() - started < kMaxReleaseWaitMs) {
+    const std::uint32_t now = millis();
+    if (digitalRead(kNextButtonPin) == LOW) {
+      lastLow = now;
+    } else if (now - lastLow >= photo_frame::kButtonDebounceMs) {
+      return true;
+    }
+    delay(5);
+  }
+  return false;
+}
+#endif
+
 void sleepFor(std::uint32_t seconds) {
   if (seconds < kMinimumSleepSeconds) {
     seconds = kMinimumSleepSeconds;
@@ -408,15 +445,26 @@ void sleepFor(std::uint32_t seconds) {
   if (seconds > kMaximumSleepSeconds) {
     seconds = kMaximumSleepSeconds;
   }
-  Serial.printf("Sleep for %u seconds\n", seconds);
-  Serial.flush();
 #if ENABLE_DEEP_SLEEP
+  Serial.printf("Sleep for %u seconds\n", seconds);
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   esp_sleep_enable_timer_wakeup(static_cast<std::uint64_t>(seconds) * 1000000ULL);
+#if ENABLE_NEXT_BUTTON
+  if (!nextButtonReleasedForSleep()) {
+    Serial.println("KEY1 held; timer-only sleep this cycle");
+  } else if (esp_sleep_enable_ext1_wakeup_io(kNextButtonMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
+    Serial.println("KEY1 wake unavailable; timer-only sleep this cycle");
+  }
+#endif
+  Serial.flush();
   esp_deep_sleep_start();
 #else
+#if ENABLE_NEXT_BUTTON
+  Serial.println("USB bench mode; press KEY1 for the next photo");
+#else
   Serial.println("Deep sleep disabled for bench test; reset to run again");
+#endif
 #endif
 }
 
@@ -428,15 +476,23 @@ void failCycle(const String& detail, std::uint32_t started) {
   sleepFor(kErrorRetrySeconds);
 }
 
-}  // namespace
+photo_frame::FrameTrigger wakeTrigger() {
+  using photo_frame::FrameTrigger;
+  const auto cause = esp_sleep_get_wakeup_cause();
+#if ENABLE_NEXT_BUTTON
+  if (cause == ESP_SLEEP_WAKEUP_EXT1 &&
+      (esp_sleep_get_ext1_wakeup_status() & kNextButtonMask) != 0) {
+    return FrameTrigger::nextButton;
+  }
+#endif
+  return cause == ESP_SLEEP_WAKEUP_TIMER ? FrameTrigger::timer : FrameTrigger::reset;
+}
 
-void setup() {
-  Serial.begin(115200);
-  delay(1500);
+void runCycle(photo_frame::FrameTrigger trigger) {
   const std::uint32_t started = millis();
-  Serial.printf("ePaper Photo Frame %s firmware %s\n", PHOTO_FRAME_HARDWARE_NAME,
-                kFirmwareVersion);
-
+  if (trigger == photo_frame::FrameTrigger::nextButton) {
+    Serial.println("KEY1: requesting next photo");
+  }
   const auto batteryMv = readBatteryVoltage();
 #if ENABLE_BATTERY_TELEMETRY
   if (batteryMv != 0) {
@@ -472,7 +528,8 @@ void setup() {
     return;
   }
 
-  const FrameResult frame = downloadFrame(config, gHasDisplayedFrame);
+  const bool advance = photo_frame::shouldAdvance(trigger, gHasDisplayedFrame);
+  const FrameResult frame = downloadFrame(config, advance);
   if (!frame.ok) {
     epaper.end();
     failCycle(frame.detail, started);
@@ -486,4 +543,34 @@ void setup() {
   sleepFor(config.frameIntervalSeconds);
 }
 
-void loop() { delay(1000); }
+}  // namespace
+
+void setup() {
+  Serial.begin(115200);
+  delay(1500);
+  Serial.printf("ePaper Photo Frame %s firmware %s\n", PHOTO_FRAME_HARDWARE_NAME,
+                kFirmwareVersion);
+  const auto trigger = wakeTrigger();
+#if ENABLE_NEXT_BUTTON
+  // Restore digital reads after GPIO2 was routed to the RTC wake controller.
+  rtc_gpio_deinit(kNextButtonPin);
+  pinMode(kNextButtonPin, INPUT_PULLUP);
+#endif
+  runCycle(trigger);
+#if ENABLE_NEXT_BUTTON && !ENABLE_DEEP_SLEEP
+  gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
+#endif
+}
+
+void loop() {
+#if ENABLE_NEXT_BUTTON && !ENABLE_DEEP_SLEEP
+  if (gNextButton.update(digitalRead(kNextButtonPin) == LOW, millis())) {
+    runCycle(photo_frame::FrameTrigger::nextButton);
+    // Ignore a press held through a refresh; do not queue events while busy.
+    gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
+  }
+  delay(10);
+#else
+  delay(1000);
+#endif
+}
