@@ -86,6 +86,7 @@ class DeviceReport(BaseModel):
     status: Literal["awake", "displayed", "sleeping", "error"]
     frame_id: str | None = Field(default=None, max_length=256)
     battery_percent: int | None = Field(default=None, ge=0, le=100)
+    battery_mv: int | None = Field(default=None, strict=True, ge=2500, le=4350)
     wifi_rssi: int | None = Field(default=None, ge=-120, le=0)
     cycle_ms: int | None = Field(default=None, ge=0, le=3_600_000)
     detail: str | None = Field(default=None, max_length=256)
@@ -176,7 +177,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.5",
+    version="0.6.6",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

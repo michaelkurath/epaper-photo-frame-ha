@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.6 - 2026-12-13
+
+- Show the last reported EE04 battery voltage with its own timestamp.
+- Add optional, read-only EE04 voltage sampling to firmware 0.2.2-ha.
+  Older firmware and EE02 are unchanged; no percentages or alerts.
+
 ## 0.6.5 - 2026-12-13
 
 - Use detected faces or a manual focus in borderless Fill. Smart Crop can

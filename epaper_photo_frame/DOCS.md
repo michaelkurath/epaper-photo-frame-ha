@@ -68,7 +68,8 @@ Endpoints:
   as PNG or packed 4-bit palette indices respectively. Repeat requests keep
   that selection until a physical controller confirms display.
 - `POST /api/device/report`: record controller state, displayed frame, battery,
-  Wi-Fi signal, and cycle duration.
+  Wi-Fi signal, and cycle duration. Updated EE04 controllers can attach optional
+  integer `battery_mv` (2500–4350) to the existing wake report.
 
 RAW data contains two pixels per byte: the first pixel in the high nibble and
 the second in the low nibble. Palette indices are `0 white`, `1 black`, `2 red`,
@@ -99,6 +100,13 @@ marks the estimate as overdue after 15 minutes without newer telemetry. It
 does not claim that the frame is offline. Night-pause reports do not provide
 a wake estimate. For existing devices, a refresh time becomes known once the
 frame sends a successful display report.
+
+EE04 with voltage telemetry enabled shows **Letzte Akkuspannung** and when
+Home Assistant received the last usable measurement. Reports without a
+measurement do not erase it or change its timestamp. This is approximate
+voltage at the BAT input, not percentage, charging status, or a battery
+presence check; USB power can affect it. Older firmware still works and
+shows **Noch kein Messwert**.
 
 ## Automatic slideshow and manual override
 
@@ -139,9 +147,9 @@ Automatic mode advances a virtual clock by the real frame interval while only
 waiting 5, 10, or 30 seconds in the browser. It therefore tests multi-cycle and
 night-window behaviour without waiting several hours.
 
-## Controller firmware 0.2.0
+## Controller firmware
 
-The repository contains matching implementations under
+The repository contains panel-specific implementations under
 `firmware/ee02_photo_frame` and `firmware/ee04_photo_frame`. They target the
 13.3-inch/EE02 and 7.3-inch/EE04 combinations respectively, both with a XIAO
 ESP32-S3 Plus.

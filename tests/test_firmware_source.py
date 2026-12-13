@@ -13,7 +13,6 @@ class FirmwareSourceTests(unittest.TestCase):
     def test_drivers_target_exact_supported_panel_combinations(self) -> None:
         profiles = (
             (EE02, "510", "EE02", "spectra_13_3_ee02", "1200", "1600"),
-            (EE04, "509", "EE04", "spectra_7_3_ee04", "480", "800"),
         )
         for folder, combo, board, model, width, height in profiles:
             with self.subTest(board=board):
@@ -23,6 +22,29 @@ class FirmwareSourceTests(unittest.TestCase):
                 self.assertIn(f'#define PHOTO_FRAME_DISPLAY_MODEL "{model}"', source)
                 self.assertIn(f"#define PHOTO_FRAME_PORTRAIT_WIDTH {width}", source)
                 self.assertIn(f"#define PHOTO_FRAME_PORTRAIT_HEIGHT {height}", source)
+
+    def test_ee04_uses_explicit_seeed_gfx2_panel_profile(self) -> None:
+        driver = (EE04 / "driver.h").read_text(encoding="utf-8")
+        source = (EE04 / "ee04_photo_frame.ino").read_text(encoding="utf-8")
+        self.assertIn("Seeed_Product::Seeed_ePaper_7INCH3_C", source)
+        self.assertIn("epaper.begin(kPanel)", source)
+        for declaration in (
+            '#define PHOTO_FRAME_DISPLAY_MODEL "spectra_7_3_ee04"',
+            "#define PHOTO_FRAME_PORTRAIT_WIDTH 480",
+            "#define PHOTO_FRAME_PORTRAIT_HEIGHT 800",
+        ):
+            self.assertIn(declaration, driver)
+
+    def test_ee04_reads_battery_on_existing_wake_only_if_enabled(self) -> None:
+        source = (EE04 / "ee04_photo_frame.ino").read_text(encoding="utf-8")
+        defaults = (EE04 / "secrets.example.h").read_text(encoding="utf-8")
+        self.assertIn("#define ENABLE_BATTERY_TELEMETRY false", defaults)
+        self.assertIn("#if ENABLE_BATTERY_TELEMETRY", source)
+        acquire = source.index("const auto batteryMv = readBatteryVoltage();")
+        wifi = source.index("if (!connectWifi())")
+        self.assertLess(acquire, wifi)
+        self.assertIn('reportStatus("awake", "", "", millis() - started, batteryMv)', source)
+        self.assertNotIn('"battery_percent"', source)
 
     def test_all_device_api_routes_are_present(self) -> None:
         for folder in (EE02, EE04):
@@ -39,7 +61,8 @@ class FirmwareSourceTests(unittest.TestCase):
         for folder in (EE02, EE04):
             source = (folder / f"{folder.name}.ino").read_text(encoding="utf-8")
             size_check = source.index("received != config.rawSize")
-            update = source.index("epaper.update()")
+            refresh = "epaper.refresh()" if folder == EE04 else "epaper.update()"
+            update = source.index(refresh)
             self.assertLess(size_check, update)
 
     def test_palette_order_matches_server_protocol(self) -> None:
@@ -53,11 +76,7 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("config.displayModel != PHOTO_FRAME_DISPLAY_MODEL", source)
         self.assertIn("PHOTO_FRAME_PORTRAIT_WIDTH", source)
 
-    def test_controller_sources_stay_in_sync(self) -> None:
-        self.assertEqual(
-            (EE02 / "ee02_photo_frame.ino").read_bytes(),
-            (EE04 / "ee04_photo_frame.ino").read_bytes(),
-        )
+    def test_controller_core_headers_stay_in_sync(self) -> None:
         self.assertEqual(
             (EE02 / "firmware_core.h").read_bytes(),
             (EE04 / "firmware_core.h").read_bytes(),

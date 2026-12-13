@@ -1,4 +1,4 @@
-# EE04 / 7.3-inch controller firmware 0.2.0
+# EE04 / 7.3-inch controller firmware 0.2.2-ha
 
 Controller firmware for this exact hardware combination:
 
@@ -13,7 +13,7 @@ photo selection, cropping, colour conversion and dithering. The controller
 validates and displays the prepared six-colour RAW frame, reports its state,
 and sleeps.
 
-## What version 0.2.0 does
+## What version 0.2.2-ha does
 
 1. Connect to 2.4 GHz Wi-Fi.
 2. Read and validate the exact `spectra_7_3_ee04` display profile, geometry,
@@ -35,21 +35,16 @@ allocated.
 Use the current setup described by Seeed for EE04 and its ePaper examples. In
 Arduino IDE install:
 
-- Espressif ESP32 board support with the XIAO ESP32-S3 Plus target;
-- Seeed_GFX from Seeed's repository/library package;
-- ArduinoJson 7.x.
+- Espressif ESP32 board support 3.3.11 with the XIAO ESP32-S3 Plus target;
+- Seeed_GFX2 1.0.0 from Seeed's repository/library package;
+- ArduinoJson 7.4.2 by Benoit Blanchon.
 
 Select **OPI PSRAM: Enabled**. For useful first-start logs also select
 **USB CDC On Boot: Enabled**.
 
-The sketch sets Seeed_GFX's official P073_SP6 target and the matching server
-profile in `driver.h`:
-
-```cpp
-#define BOARD_SCREEN_COMBO 509
-#define USE_XIAO_EPAPER_DISPLAY_BOARD_EE04
-#define PHOTO_FRAME_DISPLAY_MODEL "spectra_7_3_ee04"
-```
+The sketch explicitly selects **Seeed_ePaper_7INCH3_C** (P073_SP6) and the
+matching server profile **spectra_7_3_ee04**. Do not edit Seeed_GFX2's global
+setup. It uses the same explicit panel selection and BUSY retry as 0.2.1-ha.
 
 In the Home Assistant App configuration select `spectra_7_3_ee04`, save, and
 restart the App. The firmware refuses the 13.3-inch profile before initialising
@@ -75,12 +70,39 @@ validated 192,000-byte count, and the display refresh. It also appears under
 controller telemetry in the App's Web UI. Only then change
 `ENABLE_DEEP_SLEEP` to `true` and upload again.
 
+## Battery voltage check (optional)
+
+1. Use Home Assistant app 0.6.6 or later. Copy your existing local `secrets.h`
+   into this sketch folder; do not commit or share it.
+2. After a suitable protected battery and its connector polarity have been
+   verified, add `#define ENABLE_BATTERY_TELEMETRY true` to `secrets.h`.
+   This flag defaults to off when omitted.
+3. Flash using USB **with the battery disconnected**. Unplug USB and switch
+   the board off before connecting the separately charged battery. Switch on.
+4. In Home Assistant, check **Fotorahmen → Letzte Akkuspannung**. Verify the
+   report time updates at the next wake/RESET and survives the following
+   display and sleep reports. Queue a different photo to confirm the battery
+   powers a real refresh, not just retained ink.
+5. During the first hardware validation, compare the reported voltage to a
+   multimeter reading taken safely at the battery terminals. Investigate
+   a persistent difference over roughly 0.15 V before using the value to
+   make decisions. Do not discharge the pack to test an artificial threshold.
+
+This uses the [Seeed EE04 voltage-sense circuit](https://wiki.seeedstudio.com/epaper_ee04/#user-battery-on-xiao-epaper-display-boardesp32-s3---ee04):
+GPIO6 enables the divider briefly on each existing wake; ADC1/GPIO1 reads its
+midpoint before Wi-Fi connects. The EE04 v1.2 schematic uses a 10 kΩ + 10 kΩ
+divider, so the code doubles the calibrated midpoint voltage. Resistor and
+ADC tolerances still apply. Out-of-range/noisy samples are omitted. The
+firmware does not infer percentage, confirm a connected pack from voltage,
+change charging settings or add a wake. Do not use USB charging with an
+unverified board/pack combination.
+
 ## Safety and network scope
 
 - Disconnect USB and battery power before inserting or removing the panel
   cable.
 - Keep the panel flat and avoid pressure or twisting.
-- Firmware 0.2.0 uses HTTP on the trusted local network. The bearer token is
+- This firmware uses HTTP on the trusted local network. The bearer token is
   therefore not protected against someone already able to sniff that LAN.
   Do not expose port 8080 to the internet. Local TLS can be added later.
 - A failed cycle waits 15 minutes before retrying so a network outage cannot
@@ -90,7 +112,7 @@ controller telemetry in the App's Web UI. Only then change
 
 - confirmation of refresh timing and rotation on the physical P073_SP6 panel;
 - physical button assignments;
-- battery-voltage calibration and charging telemetry;
+- physical battery-voltage calibration, charging telemetry and low-battery alerts;
 - optional orientation sensor;
 - captive-portal provisioning and OTA updates;
 - throughput optimisations based on measured EE04 transfer times.
