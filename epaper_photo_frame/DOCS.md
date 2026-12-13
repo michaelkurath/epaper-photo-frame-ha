@@ -108,6 +108,11 @@ voltage at the BAT input, not percentage, charging status, or a battery
 presence check; USB power can affect it. Older firmware still works and
 shows **Noch kein Messwert**.
 
+EE04 firmware 0.2.4-ha also supports a local **CHARGE SOON** badge. Its
+threshold is set on the frame after measuring the actual battery and is off by
+default. It is drawn into normal physical photo refreshes only, not the app's
+preview; it does not require a server update.
+
 ## Automatic slideshow and manual override
 
 **Bildwechsel** shows **Aktuell auf dem Rahmen** (the photo last confirmed by

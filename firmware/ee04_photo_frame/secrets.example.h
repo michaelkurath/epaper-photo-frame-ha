@@ -16,6 +16,10 @@
 // Read-only telemetry; does not change the charger or identify the power source.
 #define ENABLE_BATTERY_TELEMETRY false
 
+// 0 leaves the on-screen charge warning off. After measuring a fitted pack,
+// set a validated BAT threshold in millivolts. Separate from server telemetry.
+#define LOW_BATTERY_BADGE_MV 0
+
 // KEY1 requests the next photo in both bench and deep-sleep mode.
 #define ENABLE_NEXT_BUTTON true
 

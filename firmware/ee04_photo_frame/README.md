@@ -1,4 +1,4 @@
-# EE04 / 7.3-inch controller firmware 0.2.3-ha
+# EE04 / 7.3-inch controller firmware 0.2.4-ha
 
 Controller firmware for this exact hardware combination:
 
@@ -13,7 +13,7 @@ photo selection, cropping, colour conversion and dithering. The controller
 validates and displays the prepared six-colour RAW frame, reports its state,
 and sleeps.
 
-## What version 0.2.3-ha does
+## What version 0.2.4-ha does
 
 1. Connect to 2.4 GHz Wi-Fi.
 2. Read and validate the exact `spectra_7_3_ee04` display profile, geometry,
@@ -128,6 +128,28 @@ firmware does not infer percentage, confirm a connected pack from voltage,
 change charging settings or add a wake. Do not use USB charging with an
 unverified board/pack combination.
 
+## On-screen low-battery warning (optional)
+
+`LOW_BATTERY_BADGE_MV` in your local `secrets.h` defaults to **0 (off)**, also
+when omitted. Leave it off until you have validated the reading and chosen a
+threshold for your actual battery. After that, set it to that voltage in
+millivolts. The accepted setting range reflects the sensing code, not safe
+operating limits for a battery.
+
+At or below the configured threshold, a valid reading adds **CHARGE SOON**
+in the top-right corner of the next successfully refreshed photo. The rest
+of the photo is unchanged. A later refresh above the threshold removes the
+badge; an invalid sample does not draw it. Normal timer, KEY1, and RESET
+refreshes can carry the badge; the night window never triggers an extra
+refresh. The badge is applied on the frame only and does not modify the
+original image or the Home Assistant preview. It can be used with or without
+voltage reporting to Home Assistant.
+
+The BAT reading alone cannot distinguish an installed battery from a
+USB-influenced reading. Verify the behaviour on the actual pack with USB
+disconnected. The warning does not change charging, cut-off, or sleep
+behaviour. Do not deliberately drain the pack just to trigger it.
+
 ## Safety and network scope
 
 - Disconnect USB and battery power before inserting or removing the panel
@@ -143,7 +165,7 @@ unverified board/pack combination.
 
 - confirmation of refresh timing and rotation on the physical P073_SP6 panel;
 - hardware confirmation of KEY1 wake, debounce and case access;
-- physical battery-voltage calibration, charging telemetry and low-battery alerts;
+- physical battery-voltage calibration and confirmation of the badge threshold;
 - optional orientation sensor;
 - captive-portal provisioning and OTA updates;
 - throughput optimisations based on measured EE04 transfer times.
