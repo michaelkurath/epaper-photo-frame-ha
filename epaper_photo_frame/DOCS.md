@@ -79,9 +79,22 @@ album or rendering modules. The configuration response also includes
 `display_model`; firmware rejects a profile intended for the other physical
 panel.
 
+## Dashboard tabs
+
+- **Fotos** opens first. It shows the current and next photos, photo picking,
+  manual focus, the queue, and the physical frame status.
+- **Alben** shows the configured Google Photos album, photo counts and sync
+  status. Use **Album jetzt synchronisieren** here to refresh it manually.
+  This view still uses the single source configured in the app.
+- **Einstellungen** contains the display profile, photo adjustments and
+  schedule. Select **Anzeige übernehmen** to apply picture settings and
+  **Zur Fotovorschau** to see the result.
+- **Tests** contains the controller simulator. Navigating away stops automatic
+  test cycles after any in-flight cycle finishes.
+
 ## Schedule on the dashboard
 
-In the Home Assistant dashboard, **Zeitplan** sets the photo update interval
+Under **Einstellungen**, **Zeitplan** sets the photo update interval
 (1–168 hours) and the start and end of the night pause. Equal start/end times
 disable the pause. The frame gets these settings the next time it wakes and
 fetches its configuration; saving can't wake a sleeping frame.
@@ -137,9 +150,8 @@ the night pause and works from timer deep sleep or the USB bench mode.
 
 ## Controller simulator
 
-Expand **Erweitert: Display-Controller-Simulator** in the dashboard to use the
-simulator. Closing the section stops automatic cycles after any in-flight
-cycle finishes. The Web UI contains a browser-based controller simulator that follows the
+Open the **Tests** tab to use the simulator. Leaving this tab stops automatic
+cycles after any in-flight cycle finishes. The browser simulator follows the
 planned ESP32 cycle instead of merely previewing a PNG:
 
 1. wake and fetch `/api/device/config`;

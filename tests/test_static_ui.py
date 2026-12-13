@@ -1,3 +1,4 @@
+from html.parser import HTMLParser
 from pathlib import Path
 import unittest
 
@@ -32,12 +33,53 @@ class StaticUiTests(unittest.TestCase):
         self.assertIn('id="displayProfile"', HTML)
         self.assertIn("spectra_7_3_ee04", HTML)
 
-    def test_schedule_is_visible_and_simulator_collapsed(self) -> None:
-        self.assertIn('<details class="card advanced" id="advanced">', HTML)
-        self.assertLess(HTML.index('id="scheduleForm"'), HTML.index('id="advanced"'))
-        for control in ('frameInterval', 'nightStart', 'nightEnd', 'resetSchedule'):
-            self.assertIn(f'id="{control}"', HTML)
-        self.assertIn("if (!byId('advanced').open && simulator.running) stopSimulator()", HTML)
+    def test_dashboard_tabs_keep_controls_in_a_single_accessible_panel(self) -> None:
+        class Dashboard(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.ids: dict[str, list[tuple[dict, str | None]]] = {}
+                self.panel = None
+
+            def handle_starttag(self, tag: str, attributes: list) -> None:
+                attrs = dict(attributes)
+                if attrs.get("role") == "tabpanel":
+                    self.panel = attrs["id"]
+                if node_id := attrs.get("id"):
+                    self.ids.setdefault(node_id, []).append((attrs, self.panel))
+
+        page = Dashboard()
+        page.feed(HTML)
+        self.assertTrue(all(len(entries) == 1 for entries in page.ids.values()))
+        placement = {
+            "photos": ("slideCurrent", "slideNext", "preview", "queuePhoto",
+                       "clearFocus", "cancelQueuedPhoto", "frameStatusList"),
+            "albums": ("album", "photos", "newPhotos", "lastSync", "sync", "albumMessage"),
+            "settings": ("scheduleForm", "frameInterval", "nightStart", "nightEnd",
+                         "resetSchedule", "fitMode", "orientation", "ditherStrength",
+                         "displayProfile", "apply", "displayMessage"),
+            "tests": ("deviceToken", "runCycle", "deviceLog", "startSimulator", "stopSimulator"),
+        }
+        for tab, controls in placement.items():
+            with self.subTest(tab=tab):
+                tab_id, panel_id = f"tab-{tab}", f"panel-{tab}"
+                button, _ = page.ids[tab_id][0]
+                panel, _ = page.ids[panel_id][0]
+                active = tab == "photos"
+                self.assertEqual(button["role"], "tab")
+                self.assertEqual(button["aria-controls"], panel_id)
+                self.assertEqual(button["aria-selected"], str(active).lower())
+                self.assertEqual(button.get("tabindex"), None if active else "-1")
+                self.assertEqual(panel["role"], "tabpanel")
+                self.assertEqual(panel["aria-labelledby"], tab_id)
+                self.assertEqual("hidden" in panel, not active)
+                self.assertEqual(panel["tabindex"], "0")
+                for control in controls:
+                    self.assertEqual(page.ids[control][0][1], panel_id)
+
+    def test_leaving_tests_stops_the_simulator(self) -> None:
+        self.assertIn("selected.id !== 'tab-tests' && simulator.running", HTML)
+        self.assertIn("function stopSimulator()", HTML)
+        self.assertIn("clearTimeout(simulator.timer)", HTML)
 
     def test_simulator_checks_raw_size_and_reports_lifecycle(self) -> None:
         self.assertIn("bytes.length !== config.raw_size_bytes", HTML)

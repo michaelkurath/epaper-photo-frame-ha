@@ -13,7 +13,17 @@
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
-    .overview { margin-top: 16px; }
+    .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 6px; margin-bottom: 18px; background: #1c2933; border-radius: 12px; }
+    .tabs button { min-height: 44px; min-width: 0; padding: 8px 4px; color: #f6f4ee; background: transparent; font-size: .9rem; }
+    .tabs button:hover { background: #314453; }
+    .tabs button[aria-selected="true"] { background: #ffcc33; color: #172029; }
+    .tabs button:focus-visible, .tab-panel:focus-visible { outline: 2px solid #f6f4ee; outline-offset: 2px; }
+    .tab-panel[hidden] { display: none; }
+    .panel-stack { display: grid; gap: 16px; }
+    .tab-panel h2 { font-size: 1.2rem; margin: 0 0 12px; }
+    .panel-message { min-height: 1.25em; margin-bottom: 0; }
+    .preview-actions { margin-bottom: 0; }
+    @media (max-width: 510px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .slideshow h2 { margin: 0 0 12px; font-size: 1.2rem; }
     .slideshow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .slideshow figure { margin: 0; min-width: 0; }
@@ -22,7 +32,7 @@
     .slideshow-image img { width: 100%; height: 100%; min-height: 0; object-fit: contain; border-radius: 0; background: transparent; }
     .slideshow-image .label { padding: 6px; text-align: center; }
     .slideshow #photoQueueStatus { margin-bottom: 0; }
-    .preview { margin-top: 16px; display: grid; grid-template-columns: minmax(220px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .preview { display: grid; grid-template-columns: minmax(220px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
     img { width: 100%; height: auto; background: white; border-radius: 10px; }
     button { border: 0; border-radius: 9px; padding: 12px 16px; font: inherit; font-weight: 650; background: #ffcc33; color: #172029; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
@@ -32,17 +42,14 @@
     label { display: grid; gap: 6px; color: #a8bac6; font-size: .8rem; }
     select { width: 100%; min-width: 0; border: 1px solid #526675; border-radius: 8px; padding: 10px; font: inherit; background: #101820; color: #f6f4ee; }
     input { width: 100%; box-sizing: border-box; border: 1px solid #526675; border-radius: 8px; padding: 11px; font: inherit; background: #101820; color: #f6f4ee; }
-    .schedule, .advanced, .frame-status { margin-top: 18px; }
     .frame-status h2 { margin: 0 0 8px; font-size: 1.2rem; }
     .frame-status h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
     .frame-status-device { border-top: 1px solid #526675; margin-top: 12px; padding-top: 12px; }
     .frame-status-device .value { font-size: .95rem; }
     .frame-status-alert { margin-bottom: 0; overflow-wrap: anywhere; }
-    .schedule h2 { margin: 0; font-size: 1.2rem; }
     fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
     .schedule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
     .schedule-actions { margin-bottom: 0; align-items: center; }
-    .advanced > summary { cursor: pointer; font-weight: 650; }
     #scheduleMessage { min-height: 1.25em; margin-bottom: 0; }
     #scheduleSource { margin-bottom: 0; }
     .result { padding: 12px; border-radius: 8px; background: #101820; color: #a8bac6; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -66,93 +73,185 @@
 <body>
 <main>
   <h1>ePaper Photo Frame</h1>
-  <section class="card slideshow" aria-labelledby="slideshowTitle">
-    <h2 id="slideshowTitle">Bildwechsel</h2>
-    <div class="slideshow-grid">
-      <figure>
-        <figcaption>Auf dem Rahmen</figcaption>
-        <div class="slideshow-image"><img id="slideCurrent" alt="Zuletzt vom Rahmen bestätigtes Foto" hidden><span class="label" id="slideCurrentMessage">Noch kein Bild bestätigt.</span></div>
-      </figure>
-      <figure>
-        <figcaption>Als Nächstes</figcaption>
-        <div class="slideshow-image"><img id="slideNext" alt="Foto für den nächsten Bildwechsel" hidden><span class="label" id="slideNextMessage">Wird geladen …</span></div>
-      </figure>
+  <div class="tabs" role="tablist" aria-label="Fotorahmen-Navigation">
+    <button id="tab-photos" type="button" role="tab" aria-controls="panel-photos" aria-selected="true">Fotos</button>
+    <button id="tab-albums" type="button" role="tab" aria-controls="panel-albums" aria-selected="false" tabindex="-1">Alben</button>
+    <button id="tab-settings" type="button" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Einstellungen</button>
+    <button id="tab-tests" type="button" role="tab" aria-controls="panel-tests" aria-selected="false" tabindex="-1">Tests</button>
+  </div>
+  <div id="panel-photos" class="tab-panel" role="tabpanel" aria-labelledby="tab-photos" tabindex="0">
+    <div class="panel-stack">
+      <section class="card slideshow" aria-labelledby="slideshowTitle">
+        <h2 id="slideshowTitle">Bildwechsel</h2>
+        <div class="slideshow-grid">
+          <figure>
+            <figcaption>Auf dem Rahmen</figcaption>
+            <div class="slideshow-image"><img id="slideCurrent" alt="Zuletzt vom Rahmen bestätigtes Foto" hidden><span class="label" id="slideCurrentMessage">Noch kein Bild bestätigt.</span></div>
+          </figure>
+          <figure>
+            <figcaption>Als Nächstes</figcaption>
+            <div class="slideshow-image"><img id="slideNext" alt="Foto für den nächsten Bildwechsel" hidden><span class="label" id="slideNextMessage">Wird geladen …</span></div>
+          </figure>
+        </div>
+        <p id="photoQueueStatus" class="label" role="status">Wird geladen …</p>
+        <p id="manualOverrideControls" hidden><button id="cancelQueuedPhoto" class="secondary compact">Zurück zu Automatisch</button></p>
+      </section>
+      <section class="preview">
+        <div class="card">
+          <div class="label">Vorschau · Foto auswählen</div>
+          <div class="focus-wrap"><img id="preview" alt="Sechsfarben-Vorschau"><span id="focusMarker"></span></div>
+          <p class="label" id="focusHelp">Für einen manuellen Fokuspunkt direkt ins Foto tippen.</p>
+          <button id="clearFocus" class="secondary compact" disabled>Automatischer Fokus aktiv</button>
+        </div>
+        <div class="card">
+          <div class="controls">
+            <button class="secondary frame" data-action="previous">← Vorheriges</button>
+            <button class="secondary frame" data-action="random">Zufällig</button>
+            <button class="secondary frame" data-action="next">Nächstes →</button>
+          </div>
+          <div class="controls">
+            <button id="queuePhoto" class="secondary" disabled>Dieses Foto als Nächstes anzeigen</button>
+          </div>
+          <p id="message" role="status">Status wird geladen …</p>
+          <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
+        </div>
+      </section>
+      <section class="card frame-status" aria-labelledby="frameStatusTitle">
+        <h2 id="frameStatusTitle">Fotorahmen</h2>
+        <p class="label" id="frameStatusMessage" role="status">Rahmenstatus wird geladen …</p>
+        <div id="frameStatusList"></div>
+      </section>
     </div>
-    <p id="photoQueueStatus" class="label" role="status">Wird geladen …</p>
-    <p id="manualOverrideControls" hidden><button id="cancelQueuedPhoto" class="secondary compact">Zurück zu Automatisch</button></p>
-  </section>
-  <section class="grid overview">
-    <div class="card"><div class="label">Album</div><div class="value" id="album">–</div></div>
-    <div class="card"><div class="label">Fotos</div><div class="value" id="photos">–</div></div>
-    <div class="card"><div class="label">Neue Fotos</div><div class="value" id="newPhotos">–</div></div>
-    <div class="card"><div class="label">Displayprofil</div><div class="value" id="displayProfile">–</div></div>
-    <div class="card"><div class="label">Letzte Synchronisierung</div><div class="value" id="lastSync">–</div></div>
-  </section>
-  <section class="preview">
-    <div class="card">
-      <div class="label">Vorschau · Foto auswählen</div>
-      <div class="focus-wrap"><img id="preview" alt="Sechsfarben-Vorschau"><span id="focusMarker"></span></div>
-      <p class="label" id="focusHelp">Für einen manuellen Fokuspunkt direkt ins Foto tippen.</p>
-      <button id="clearFocus" class="secondary compact" disabled>Automatischer Fokus aktiv</button>
+  </div>
+  <div id="panel-albums" class="tab-panel" role="tabpanel" aria-labelledby="tab-albums" tabindex="0" hidden>
+    <div class="panel-stack">
+      <section class="card" aria-labelledby="albumsTitle">
+        <h2 id="albumsTitle">Google Fotos</h2>
+        <p class="label">Der Rahmen nutzt das geteilte Album aus deiner App-Konfiguration.</p>
+        <div class="grid">
+          <div class="card"><div class="label">Album</div><div class="value" id="album">–</div></div>
+          <div class="card"><div class="label">Fotos</div><div class="value" id="photos">–</div></div>
+          <div class="card"><div class="label">Neue Fotos</div><div class="value" id="newPhotos">–</div></div>
+          <div class="card"><div class="label">Letzte Synchronisierung</div><div class="value" id="lastSync">–</div></div>
+        </div>
+        <p><button type="button" id="sync">Album jetzt synchronisieren</button></p>
+        <p class="label panel-message" id="albumMessage" role="status">Albumstatus wird geladen …</p>
+      </section>
     </div>
-    <div class="card">
-      <div class="controls">
-        <button class="secondary frame" data-action="previous">← Vorheriges</button>
-        <button class="secondary frame" data-action="random">Zufällig</button>
-        <button class="secondary frame" data-action="next">Nächstes →</button>
-      </div>
-      <div class="settings">
-        <label>Ausrichtung
-          <select id="orientation">
-            <option value="portrait">Hochformat</option>
-            <option value="landscape">Querformat</option>
-          </select>
-        </label>
-        <label>Bildanpassung
-          <select id="fitMode">
-            <option value="smart">Intelligenter Ausschnitt (Gesichter schützen)</option>
-            <option value="cover">Füllen (Beschnitt)</option>
-            <option value="contain">Ganzes Bild</option>
-          </select>
-        </label>
-        <label>Erlaubte freie Fläche
-          <select id="unusedArea">
-            <option value="0">0 % – randlos</option>
-            <option value="5">5 %</option>
-            <option value="10">10 %</option>
-            <option value="15">15 % – empfohlen</option>
-            <option value="20">20 %</option>
-            <option value="25">25 %</option>
-            <option value="30">30 %</option>
-            <option value="35">35 %</option>
-            <option value="40">40 % – wenig Beschnitt</option>
-          </select>
-        </label>
-        <label>Dithering-Stärke
-          <select id="ditherStrength">
-            <option value="0">Aus – ruhige Farbflächen</option>
-            <option value="25">25 % – sehr sanft</option>
-            <option value="50">50 % – empfohlen</option>
-            <option value="75">75 % – deutlich</option>
-            <option value="100">100 % – vollständig</option>
-          </select>
-        </label>
-      </div>
-      <p class="label" id="fitModeHelp"></p>
-      <p><button id="apply">Anzeige übernehmen</button></p>
-      <div class="controls">
-        <button id="queuePhoto" class="secondary" disabled>Dieses Foto als Nächstes anzeigen</button>
-      </div>
-      <p><button id="sync">Album jetzt synchronisieren</button></p>
-      <p id="message">Status wird geladen …</p>
-      <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
+  </div>
+  <div id="panel-settings" class="tab-panel" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
+    <div class="panel-stack">
+      <section class="card schedule" aria-labelledby="scheduleTitle">
+        <h2 id="scheduleTitle">Zeitplan</h2>
+        <p class="label" id="scheduleHelp">Der Rahmen übernimmt Änderungen beim nächsten Aufwachen. Gleiche Uhrzeiten schalten die Nachtpause aus.</p>
+        <form id="scheduleForm" method="post" aria-describedby="scheduleHelp">
+          <fieldset id="scheduleFields" disabled>
+            <div class="schedule-grid">
+              <label>Bildwechsel (Stunden)
+                <input type="number" id="frameInterval" min="1" max="168" step="1" required>
+              </label>
+              <label>Nachtpause ab
+                <input type="time" id="nightStart" required>
+              </label>
+              <label>Nachtpause bis
+                <input type="time" id="nightEnd" required>
+              </label>
+            </div>
+            <div class="controls schedule-actions">
+              <button type="submit">Zeitplan speichern</button>
+              <button type="button" id="resetSchedule" class="secondary" disabled>App-Konfiguration verwenden</button>
+            </div>
+          </fieldset>
+        </form>
+        <p id="scheduleSource" class="label"></p>
+        <p id="scheduleMessage" class="label" role="status">Zeitplan wird geladen …</p>
+      </section>
+      <section class="card" aria-labelledby="displayTitle">
+        <h2 id="displayTitle">Bildoptionen</h2>
+        <div class="label">Displayprofil</div><div class="value" id="displayProfile">–</div>
+        <div class="settings">
+          <label>Ausrichtung
+            <select id="orientation">
+              <option value="portrait">Hochformat</option>
+              <option value="landscape">Querformat</option>
+            </select>
+          </label>
+          <label>Bildanpassung
+            <select id="fitMode">
+              <option value="smart">Intelligenter Ausschnitt (Gesichter schützen)</option>
+              <option value="cover">Füllen (Beschnitt)</option>
+              <option value="contain">Ganzes Bild</option>
+            </select>
+          </label>
+          <label>Erlaubte freie Fläche
+            <select id="unusedArea">
+              <option value="0">0 % – randlos</option>
+              <option value="5">5 %</option>
+              <option value="10">10 %</option>
+              <option value="15">15 % – empfohlen</option>
+              <option value="20">20 %</option>
+              <option value="25">25 %</option>
+              <option value="30">30 %</option>
+              <option value="35">35 %</option>
+              <option value="40">40 % – wenig Beschnitt</option>
+            </select>
+          </label>
+          <label>Dithering-Stärke
+            <select id="ditherStrength">
+              <option value="0">Aus – ruhige Farbflächen</option>
+              <option value="25">25 % – sehr sanft</option>
+              <option value="50">50 % – empfohlen</option>
+              <option value="75">75 % – deutlich</option>
+              <option value="100">100 % – vollständig</option>
+            </select>
+          </label>
+        </div>
+        <p class="label" id="fitModeHelp"></p>
+        <div class="controls preview-actions">
+          <button type="button" id="apply" disabled>Anzeige übernehmen</button>
+          <button type="button" class="secondary" id="viewPhoto">Zur Fotovorschau</button>
+        </div>
+        <p class="label panel-message" id="displayMessage" role="status"></p>
+      </section>
     </div>
-  </section>
-  <section class="card frame-status" aria-labelledby="frameStatusTitle">
-    <h2 id="frameStatusTitle">Fotorahmen</h2>
-    <p class="label" id="frameStatusMessage" role="status">Rahmenstatus wird geladen …</p>
-    <div id="frameStatusList"></div>
-  </section>
+  </div>
+  <div id="panel-tests" class="tab-panel" role="tabpanel" aria-labelledby="tab-tests" tabindex="0" hidden>
+    <div class="panel-stack">
+      <section class="card" aria-labelledby="simulatorTitle">
+        <h2 id="simulatorTitle">Display-Controller-Simulator</h2>
+        <p class="label">Simuliert Aufwachen, Nachtpause, RAW-Download, Datenprüfung, Display-Refresh, Statusmeldung und Deep Sleep. Der Token wird nicht gespeichert. Beim Verlassen dieses Reiters stoppt die Automatik.</p>
+        <div class="device-settings">
+          <label>Geräte-API-Token
+            <input id="deviceToken" type="password" autocomplete="off" placeholder="Geräte-API-Token">
+          </label>
+          <label>Beschleunigung
+            <select id="simulatorSpeed">
+              <option value="5">1 Zyklus / 5 Sekunden</option>
+              <option value="10" selected>1 Zyklus / 10 Sekunden</option>
+              <option value="30">1 Zyklus / 30 Sekunden</option>
+            </select>
+          </label>
+        </div>
+        <div class="controls">
+          <button class="secondary device-action" id="connectDevice">Verbindung testen</button>
+          <button class="secondary device-action" id="runCycle">Einen Zyklus ausführen</button>
+          <button class="device-action" id="startSimulator">Automatik starten</button>
+          <button class="device-action" id="stopSimulator" disabled>Stoppen</button>
+        </div>
+        <div class="grid device-grid">
+          <div><div class="label">Controllerstatus</div><div class="value" id="simState">Bereit</div></div>
+          <div><div class="label">Virtuelle Zeit</div><div class="value" id="simTime">–</div></div>
+          <div><div class="label">Frame-ID</div><div class="value" id="simFrame">–</div></div>
+          <div><div class="label">RAW-Daten</div><div class="value" id="simBytes">–</div></div>
+          <div><div class="label">Zyklusdauer</div><div class="value" id="simDuration">–</div></div>
+          <div><div class="label">Nächster Zyklus</div><div class="value" id="simNext">manuell</div></div>
+        </div>
+        <div id="deviceResult" class="result">Noch kein Controller-Zyklus durchgeführt.</div>
+        <canvas id="deviceCanvas" aria-label="Aus RAW-Daten rekonstruierter Display-Frame"></canvas>
+        <div id="deviceLog" class="result">Protokoll ist leer.</div>
+      </section>
+    </div>
+  </div>
   <template id="frameStatusTemplate">
     <article class="frame-status-device">
       <h3 data-field="device"></h3>
@@ -171,68 +270,41 @@
       <p class="label frame-status-alert error" data-field="error" hidden></p>
     </article>
   </template>
-  <section class="card schedule" aria-labelledby="scheduleTitle">
-    <h2 id="scheduleTitle">Zeitplan</h2>
-    <p class="label" id="scheduleHelp">Der Rahmen übernimmt Änderungen beim nächsten Aufwachen. Gleiche Uhrzeiten schalten die Nachtpause aus.</p>
-    <form id="scheduleForm" method="post" aria-describedby="scheduleHelp">
-      <fieldset id="scheduleFields" disabled>
-        <div class="schedule-grid">
-          <label>Bildwechsel (Stunden)
-            <input type="number" id="frameInterval" min="1" max="168" step="1" required>
-          </label>
-          <label>Nachtpause ab
-            <input type="time" id="nightStart" required>
-          </label>
-          <label>Nachtpause bis
-            <input type="time" id="nightEnd" required>
-          </label>
-        </div>
-        <div class="controls schedule-actions">
-          <button type="submit">Zeitplan speichern</button>
-          <button type="button" id="resetSchedule" class="secondary" disabled>App-Konfiguration verwenden</button>
-        </div>
-      </fieldset>
-    </form>
-    <p id="scheduleSource" class="label"></p>
-    <p id="scheduleMessage" class="label" role="status">Zeitplan wird geladen …</p>
-  </section>
-  <details class="card advanced" id="advanced">
-    <summary>Erweitert: Display-Controller-Simulator</summary>
-    <p class="label">Simuliert Aufwachen, Nachtpause, RAW-Download, Datenprüfung, Display-Refresh, Statusmeldung und Deep Sleep. Der Token wird nicht gespeichert.</p>
-    <div class="device-settings">
-      <label>Geräte-API-Token
-        <input id="deviceToken" type="password" autocomplete="off" placeholder="Geräte-API-Token">
-      </label>
-      <label>Beschleunigung
-        <select id="simulatorSpeed">
-          <option value="5">1 Zyklus / 5 Sekunden</option>
-          <option value="10" selected>1 Zyklus / 10 Sekunden</option>
-          <option value="30">1 Zyklus / 30 Sekunden</option>
-        </select>
-      </label>
-    </div>
-    <div class="controls">
-      <button class="secondary device-action" id="connectDevice">Verbindung testen</button>
-      <button class="secondary device-action" id="runCycle">Einen Zyklus ausführen</button>
-      <button class="device-action" id="startSimulator">Automatik starten</button>
-      <button class="device-action" id="stopSimulator" disabled>Stoppen</button>
-    </div>
-    <div class="grid device-grid">
-      <div><div class="label">Controllerstatus</div><div class="value" id="simState">Bereit</div></div>
-      <div><div class="label">Virtuelle Zeit</div><div class="value" id="simTime">–</div></div>
-      <div><div class="label">Frame-ID</div><div class="value" id="simFrame">–</div></div>
-      <div><div class="label">RAW-Daten</div><div class="value" id="simBytes">–</div></div>
-      <div><div class="label">Zyklusdauer</div><div class="value" id="simDuration">–</div></div>
-      <div><div class="label">Nächster Zyklus</div><div class="value" id="simNext">manuell</div></div>
-    </div>
-    <div id="deviceResult" class="result">Noch kein Controller-Zyklus durchgeführt.</div>
-    <canvas id="deviceCanvas" aria-label="Aus RAW-Daten rekonstruierter Display-Frame"></canvas>
-    <div id="deviceLog" class="result">Protokoll ist leer.</div>
-  </details>
 </main>
 <script>
   const byId = id => document.getElementById(id);
   const api = path => new URL(path, window.location.href).toString();
+  const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
+  function selectTab(selected) {
+    if (selected.id !== 'tab-tests' && simulator.running) stopSimulator();
+    for (const tab of tabs) {
+      const active = tab === selected;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      byId(tab.getAttribute('aria-controls')).hidden = !active;
+    }
+    selected.focus();
+  }
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      const target = ({
+        ArrowLeft: (index - 1 + tabs.length) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1
+      })[event.key];
+      if (!Number.isInteger(target) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      selectTab(tabs[target]);
+    });
+  });
+  byId('viewPhoto').addEventListener('click', () => selectTab(byId('tab-photos')));
+  function setPanelMessage(id, text, failed = false) {
+    const status = byId(id);
+    status.textContent = text;
+    status.classList.toggle('error', failed);
+  }
   const asDate = value => value ? new Date(value * 1000).toLocaleString() : '–';
   const displayName = model => ({
     spectra_13_3_ee02: '13,3″ · EE02',
@@ -308,7 +380,8 @@
       message.classList.add('error');
     } finally { readingFrameStatus = false; }
   }
-  async function refresh() {
+  let displayOptionsLoaded = false;
+  async function refresh({loadOptions = !displayOptionsLoaded} = {}) {
     const response = await fetch(api('api/status'));
     if (!response.ok) throw new Error('Status nicht verfügbar');
     const data = await response.json();
@@ -317,14 +390,18 @@
     byId('newPhotos').textContent = data.new_photo_count;
     byId('displayProfile').textContent = `${displayName(data.display_model)} · ${data.width} × ${data.height}`;
     byId('lastSync').textContent = asDate(data.last_sync);
-    byId('orientation').value = data.orientation;
-    byId('fitMode').value = data.fit_mode;
-    byId('unusedArea').value = String(data.smart_unused_percent ?? 15);
-    byId('ditherStrength').value = String(data.dither ? (data.dither_strength ?? 50) : 0);
+    if (loadOptions) {
+      byId('orientation').value = data.orientation;
+      byId('fitMode').value = data.fit_mode;
+      byId('unusedArea').value = String(data.smart_unused_percent ?? 15);
+      byId('ditherStrength').value = String(data.dither ? (data.dither_strength ?? 50) : 0);
+      if (!displayOptionsLoaded) byId('apply').disabled = false;
+      displayOptionsLoaded = true;
+      updateFitHelp();
+    }
     previewFitMode = data.fit_mode;
-    updateFitHelp();
-    byId('message').textContent = data.last_error || 'Bereit';
-    byId('message').className = data.last_error ? 'error' : '';
+    setPanelMessage('message', data.photo_count ? 'Bereit' : 'Noch keine Fotos verfügbar.');
+    if (!byId('sync').disabled) setPanelMessage('albumMessage', data.last_error || 'Bereit', Boolean(data.last_error));
     await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
   }
   let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
@@ -490,14 +567,16 @@
   setInterval(refreshPhotoQueue, 30000);
   document.addEventListener('visibilitychange', () => refreshPhotoQueue());
   byId('sync').addEventListener('click', async () => {
-    const button = byId('sync'); button.disabled = true;
-    byId('message').textContent = 'Synchronisierung läuft …';
+    const button = byId('sync');
+    button.disabled = true;
+    setPanelMessage('albumMessage', 'Synchronisierung läuft …');
     try {
       const response = await fetch(api('api/sync'), {method: 'POST'});
-      if (!response.ok) throw new Error('Synchronisierung fehlgeschlagen');
+      if (!response.ok) throw new Error(await responseError(response, 'Synchronisierung fehlgeschlagen'));
       await refresh();
+      setPanelMessage('albumMessage', 'Album synchronisiert.');
     } catch (error) {
-      byId('message').textContent = error.message; byId('message').className = 'error';
+      setPanelMessage('albumMessage', error.message, true);
     } finally { button.disabled = false; }
   });
   document.querySelectorAll('.frame').forEach(button => button.addEventListener('click', async () => {
@@ -519,7 +598,7 @@
   }));
   byId('apply').addEventListener('click', async () => {
     const button = byId('apply'); button.disabled = true;
-    byId('message').textContent = 'Anzeige wird neu berechnet …';
+    setPanelMessage('displayMessage', 'Anzeige wird neu berechnet …');
     try {
       const response = await fetch(api('api/display'), {
         method: 'POST',
@@ -531,10 +610,11 @@
           dither_strength: Number(byId('ditherStrength').value)
         })
       });
-      if (!response.ok) throw new Error('Anzeige konnte nicht geändert werden');
-      await refresh();
+      if (!response.ok) throw new Error(await responseError(response, 'Anzeige konnte nicht geändert werden'));
+      await refresh({loadOptions: true});
+      setPanelMessage('displayMessage', 'Bildoptionen gespeichert.');
     } catch (error) {
-      byId('message').textContent = error.message; byId('message').className = 'error';
+      setPanelMessage('displayMessage', error.message, true);
     } finally { button.disabled = false; }
   });
   byId('preview').addEventListener('click', async event => {
@@ -787,14 +867,14 @@
     runControllerCycle();
   });
   byId('stopSimulator').addEventListener('click', stopSimulator);
-  byId('advanced').addEventListener('toggle', () => {
-    if (!byId('advanced').open && simulator.running) stopSimulator();
-  });
   scheduleRequest('GET');
   refreshFrameStatus();
   setInterval(refreshFrameStatus, 30000);
   document.addEventListener('visibilitychange', refreshFrameStatus);
-  refresh().catch(error => { byId('message').textContent = error.message; byId('message').className = 'error'; });
+  refresh().catch(error => {
+    for (const message of ['message', 'albumMessage', 'displayMessage'])
+      setPanelMessage(message, error.message, true);
+  });
 </script>
 </body>
 </html>

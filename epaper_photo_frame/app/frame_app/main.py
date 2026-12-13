@@ -177,7 +177,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.6",
+    version="0.6.7",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
