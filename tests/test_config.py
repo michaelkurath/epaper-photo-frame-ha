@@ -9,6 +9,13 @@ from frame_app.config import DISPLAY_MODEL_13_3, DISPLAY_MODEL_7_3, Settings
 
 
 class ConfigTests(unittest.TestCase):
+    def test_dashboard_can_configure_first_album_after_startup(self) -> None:
+        with TemporaryDirectory() as directory:
+            options = Path(directory) / "options.json"
+            options.write_text('{"api_token": "0123456789abcdef"}')
+            with patch.dict(os.environ, {"EPAPER_OPTIONS_FILE": str(options)}, clear=True):
+                self.assertEqual(Settings.load().album_url, "")
+
     def test_loads_home_assistant_options(self) -> None:
         with TemporaryDirectory() as temporary:
             tmp_path = Path(temporary)

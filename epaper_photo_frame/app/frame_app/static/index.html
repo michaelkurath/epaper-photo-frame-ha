@@ -137,30 +137,43 @@
           <div class="card"><div class="label">Fotos insgesamt</div><div class="value" id="photos">–</div></div>
           <div class="card"><div class="label">Noch nicht angezeigt</div><div class="value" id="newPhotos">–</div></div>
         </div>
+        <p class="label" id="albumLinkHelp">Nutze einen Google-Fotos-Freigabelink. Gespeicherte Links werden hier nicht angezeigt.</p>
         <div class="grid album-source">
           <div class="card">
-            <div class="label">Erstes Album · App-Konfiguration</div>
-            <h3 id="album">–</h3>
-            <p class="label" id="lastSync">–</p>
+            <div class="label">Erstes Album</div>
+            <h3 id="album">Nicht eingerichtet</h3>
+            <p class="label" id="lastSync"></p>
+            <p class="label" id="firstAlbumSource" hidden>Link aus der App-Konfiguration übernommen.</p>
+            <form id="firstAlbumForm" class="album-form">
+              <label for="firstAlbumLink">Freigabelink für das erste Album
+                <input type="password" inputmode="url" id="firstAlbumLink" placeholder="https://photos.app.goo.gl/…"
+                       maxlength="2048" autocapitalize="off" autocomplete="off" spellcheck="false"
+                       required aria-describedby="albumLinkHelp">
+              </label>
+              <div class="controls">
+                <button type="submit" id="saveFirstAlbum" disabled>Erstes Album hinzufügen</button>
+              </div>
+              <p class="label panel-message" id="firstAlbumMessage" role="status"></p>
+            </form>
           </div>
           <div class="card">
             <div class="label">Zweites Album</div>
             <h3 id="secondAlbumTitle">Nicht eingerichtet</h3>
             <p class="label" id="secondAlbumStatus"></p>
+            <form id="secondAlbumForm" class="album-form">
+              <label for="secondAlbumLink">Freigabelink für das zweite Album
+                <input type="password" inputmode="url" id="secondAlbumLink" placeholder="https://photos.app.goo.gl/…"
+                       maxlength="2048" autocapitalize="off" autocomplete="off" spellcheck="false"
+                       required aria-describedby="albumLinkHelp">
+              </label>
+              <div class="controls">
+                <button type="submit" id="saveSecondAlbum" disabled>Zweites Album hinzufügen</button>
+                <button type="button" id="removeSecondAlbum" class="secondary" hidden>Aus Rotation entfernen</button>
+              </div>
+              <p class="label panel-message" id="secondAlbumMessage" role="status"></p>
+            </form>
           </div>
         </div>
-        <form id="secondAlbumForm" class="album-form">
-          <label for="secondAlbumLink">Freigabelink für das zweite Album
-            <input type="url" id="secondAlbumLink" placeholder="https://photos.app.goo.gl/…" maxlength="2048"
-                   autocapitalize="off" autocomplete="off" spellcheck="false" required
-                   aria-describedby="secondAlbumHelp">
-          </label>
-          <p class="label" id="secondAlbumHelp">Nutze einen Google-Fotos-Albumlink. Wer ihn hat, kann das Album ansehen.</p>
-          <div class="controls">
-            <button type="submit" id="saveSecondAlbum" disabled>Zweites Album hinzufügen</button>
-            <button type="button" id="removeSecondAlbum" class="secondary" hidden>Aus Rotation entfernen</button>
-          </div>
-        </form>
         <p><button type="button" id="sync">Jetzt synchronisieren</button></p>
         <p class="label panel-message" id="albumMessage" role="status">Albumstatus wird geladen …</p>
       </section>
@@ -408,7 +421,7 @@
     } finally { readingFrameStatus = false; }
   }
   let displayOptionsLoaded = false;
-  let albumBusy = false, secondAlbumConfigured = false, albumLoaded = false;
+  let albumBusy = false, firstAlbumConfigured = false, secondAlbumConfigured = false, albumLoaded = false;
   function albumDetail(album) {
     const parts = [`${album.photo_count} Fotos`];
     if (album.last_sync) parts.push(`Letzter Erfolg: ${asDate(album.last_sync)}`);
@@ -416,21 +429,27 @@
     return parts.join(' · ');
   }
   function albumControls() {
-    byId('sync').disabled = albumBusy || !albumLoaded;
-    byId('saveSecondAlbum').disabled = albumBusy || !albumLoaded;
+    byId('sync').disabled = albumBusy || !albumLoaded || !(firstAlbumConfigured || secondAlbumConfigured);
+    for (const name of ['First', 'Second']) byId('save' + name + 'Album').disabled = albumBusy || !albumLoaded;
     byId('removeSecondAlbum').disabled = albumBusy || !albumLoaded;
     byId('removeSecondAlbum').hidden = !secondAlbumConfigured;
-    byId('secondAlbumLink').readOnly = albumBusy;
-    byId('saveSecondAlbum').textContent = secondAlbumConfigured ?
-      'Zweiten Link ersetzen' : 'Zweites Album hinzufügen';
+    for (const [name, configured] of [['first', firstAlbumConfigured], ['second', secondAlbumConfigured]]) {
+      const input = byId(name + 'AlbumLink');
+      input.readOnly = albumBusy;
+      input.placeholder = configured ? 'Gespeicherten Link ersetzen' : 'https://photos.app.goo.gl/…';
+    }
+    byId('saveFirstAlbum').textContent = firstAlbumConfigured ? 'Ersten Link ersetzen' : 'Erstes Album hinzufügen';
+    byId('saveSecondAlbum').textContent = secondAlbumConfigured ? 'Zweiten Link ersetzen' : 'Zweites Album hinzufügen';
   }
   function applyAlbumStatus(data) {
     const [first, second] = data.albums;
-    byId('album').textContent = first.title || 'Erstes Google-Fotos-Album';
+    firstAlbumConfigured = first.configured;
+    secondAlbumConfigured = second.configured;
+    byId('album').textContent = first.title || (first.configured ? 'Erstes Google-Fotos-Album' : 'Nicht eingerichtet');
+    byId('firstAlbumSource').hidden = !first.from_app_configuration;
     byId('photos').textContent = data.photo_count;
     byId('newPhotos').textContent = data.new_photo_count;
-    setPanelMessage('lastSync', albumDetail(first), Boolean(first.error));
-    secondAlbumConfigured = second.configured;
+    setPanelMessage('lastSync', first.configured ? albumDetail(first) : '', Boolean(first.error));
     byId('secondAlbumTitle').textContent = second.title || 'Nicht eingerichtet';
     setPanelMessage('secondAlbumStatus', second.configured ? albumDetail(second) : '', Boolean(second.error));
     albumLoaded = true;
@@ -618,16 +637,16 @@
   byId('cancelQueuedPhoto').addEventListener('click', () => updatePhotoQueue('DELETE'));
   setInterval(refreshPhotoQueue, 30000);
   document.addEventListener('visibilitychange', () => refreshPhotoQueue());
-  async function updateAlbums(route, method, working, success, url = null) {
+  async function updateAlbums(route, method, working, success, {input = null, message = 'albumMessage'} = {}) {
     if (albumBusy || !albumLoaded) return;
     albumBusy = true;
     albumControls();
-    setPanelMessage('albumMessage', working);
+    setPanelMessage(message, working);
     try {
       const options = {method};
-      if (url !== null) {
+      if (input) {
         options.headers = {'Content-Type': 'application/json'};
-        options.body = JSON.stringify({url});
+        options.body = JSON.stringify({url: input.value.trim()});
       }
       const response = await fetch(api(route), options);
       if (!response.ok) {
@@ -638,13 +657,13 @@
       }
       const data = await response.json();
       applyAlbumStatus(data);
-      if (url !== null) byId('secondAlbumLink').value = '';
+      if (input) input.value = '';
       const partial = route === 'api/sync' && data.albums.some(album => album.error);
-      setPanelMessage('albumMessage', partial ?
+      setPanelMessage(message, partial ?
         'Teilweise synchronisiert. Bei einem Album bleiben die gespeicherten Fotos erhalten.' : success, partial);
       await Promise.allSettled([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
     } catch (error) {
-      setPanelMessage('albumMessage', error.message, true);
+      setPanelMessage(message, error.message, true);
     } finally {
       albumBusy = false;
       albumControls();
@@ -652,14 +671,17 @@
   }
   byId('sync').addEventListener('click', () =>
     updateAlbums('api/sync', 'POST', 'Synchronisierung läuft …', 'Synchronisierung abgeschlossen.'));
-  byId('secondAlbumForm').addEventListener('submit', event => {
-    event.preventDefault();
-    updateAlbums('api/albums/second', 'PUT', 'Album wird geprüft …', 'Zweites Album gespeichert.',
-      byId('secondAlbumLink').value.trim());
-  });
+  for (const [slot, label] of [['first', 'Erstes'], ['second', 'Zweites']]) {
+    byId(slot + 'AlbumForm').addEventListener('submit', event => {
+      event.preventDefault();
+      updateAlbums('api/albums/' + slot, 'PUT', 'Album wird geprüft …', label + ' Album gespeichert.',
+        {input: byId(slot + 'AlbumLink'), message: slot + 'AlbumMessage'});
+    });
+  }
   byId('removeSecondAlbum').addEventListener('click', () => {
     if (!window.confirm('Zweites Album aus der Rotation entfernen? In Google Fotos wird nichts gelöscht.')) return;
-    updateAlbums('api/albums/second', 'DELETE', 'Album wird entfernt …', 'Zweites Album aus der Rotation entfernt.');
+    updateAlbums('api/albums/second', 'DELETE', 'Album wird entfernt …', 'Zweites Album aus der Rotation entfernt.',
+      {message: 'secondAlbumMessage'});
   });
   document.querySelectorAll('.frame').forEach(button => button.addEventListener('click', async () => {
     previewNavigating = true;

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 from urllib.request import Request
 
@@ -14,18 +15,20 @@ from frame_app.sources.base import PhotoSource
 from frame_app.sources.google_photos import (
     GooglePhotosError, GooglePhotosPublicAlbum, is_google_image_url, open_google_image,
 )
-from frame_app.storage import Catalogue, DISPLAYED_PHOTO_KEY, SECOND_ALBUM_URL_KEY
+from frame_app.storage import (
+    Catalogue, DISPLAYED_PHOTO_KEY, FIRST_ALBUM_URL_KEY, SECOND_ALBUM_URL_KEY,
+)
 
 
-class SecondAlbumValidationError(ValueError):
-    """A safe, user-facing validation error for the second album form."""
+class AlbumLinkValidationError(ValueError):
+    """A safe, user-facing validation error for an album link."""
 
 
 class FrameService:
     def __init__(
         self,
         settings: Settings,
-        source: PhotoSource,
+        source: PhotoSource | None,
         catalogue: Catalogue,
         pipeline: ImagePipeline,
     ) -> None:
@@ -187,16 +190,19 @@ class FrameService:
 
     async def sync(self) -> dict[str, object]:
         async with self._sync_lock:
-            second_url = self.catalogue.get_state(SECOND_ALBUM_URL_KEY)
+            first_override = self.catalogue.get_state(FIRST_ALBUM_URL_KEY)
+            urls = {
+                1: first_override or self.settings.album_url,
+                2: self.catalogue.get_state(SECOND_ALBUM_URL_KEY),
+            }
 
             async def fetch(slot: int) -> AlbumSnapshot:
-                source = self.source if slot == 1 else GooglePhotosPublicAlbum(second_url or "")
-                snapshot = await source.fetch()
-                if not snapshot.photos:
-                    raise GooglePhotosError("Album contains no readable photos")
-                return snapshot
+                legacy = self.source if slot == 1 and not first_override else None
+                return await self._read_album(legacy or GooglePhotosPublicAlbum(urls[slot] or ""))
 
-            slots = (1, 2) if second_url else (1,)
+            slots = tuple(slot for slot, url in urls.items() if url)
+            if not slots:
+                return self.status()
             results = await asyncio.gather(*(fetch(slot) for slot in slots), return_exceptions=True)
             snapshots: dict[int, AlbumSnapshot] = {}
             failures: set[int] = set()
@@ -212,20 +218,36 @@ class FrameService:
                 raise GooglePhotosError("Keine Alben synchronisiert. Vorhandene Fotos bleiben erhalten.")
             return self.status()
 
-    async def save_second_album(self, url: str) -> dict[str, object]:
+    @staticmethod
+    async def _read_album(source: PhotoSource) -> AlbumSnapshot:
+        snapshot = await source.fetch()
+        if not snapshot.photos:
+            raise GooglePhotosError("Album contains no readable photos")
+        return snapshot
+
+    async def save_album_link(self, slot: Literal[1, 2], url: str) -> dict[str, object]:
         url = url.strip()
         if len(url) > 2048 or not GooglePhotosPublicAlbum.is_share_url(url):
-            raise SecondAlbumValidationError("Bitte einen HTTPS-Freigabelink von Google Fotos eingeben.")
-        if url == self.settings.album_url:
-            raise SecondAlbumValidationError("Dieses Album ist bereits als erstes Album eingerichtet.")
+            raise AlbumLinkValidationError("Bitte einen HTTPS-Freigabelink von Google Fotos eingeben.")
         async with self._sync_lock:
-            snapshot = await GooglePhotosPublicAlbum(url).fetch()
-            if not snapshot.photos:
-                raise GooglePhotosError("Album contains no readable photos")
-            if snapshot.id == self.catalogue.get_state("album_id"):
-                raise SecondAlbumValidationError("Dieses Album ist bereits als erstes Album eingerichtet.")
-            # The old link and its photos stay configured until the new one works.
-            self.catalogue.sync_albums({2: snapshot}, set(), second_url=url)
+            if slot == 1:
+                other_url = self.catalogue.get_state(SECOND_ALBUM_URL_KEY)
+                other_album_id = self.catalogue.get_state("second_album_id")
+            else:
+                other_url = self.catalogue.get_state(FIRST_ALBUM_URL_KEY) or self.settings.album_url
+                other_album_id = self.catalogue.get_state("album_id")
+            duplicate = "Dieses Album ist bereits im anderen Feld eingerichtet."
+            if url == other_url:
+                raise AlbumLinkValidationError(duplicate)
+            snapshot = await self._read_album(GooglePhotosPublicAlbum(url))
+            if other_url and snapshot.id == other_album_id:
+                raise AlbumLinkValidationError(duplicate)
+            # Link and valid snapshot must be committed in the same transaction.
+            self.catalogue.sync_albums(
+                {slot: snapshot}, set(),
+                first_url=url if slot == 1 else None,
+                second_url=url if slot == 2 else None,
+            )
             return self.status()
 
     async def remove_second_album(self) -> dict[str, object]:
@@ -295,7 +317,7 @@ class FrameService:
             raise LookupError("The slideshow changed; retry the request")
 
     def status(self) -> dict[str, object]:
-        status = self.catalogue.status()
+        status = self.catalogue.status(first_configured_in_app=bool(self.settings.album_url))
         preview = self._preview_photo()
         status.update(
             {

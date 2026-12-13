@@ -17,7 +17,9 @@ perform this copy when `local_apps` is mounted as a normal directory.
 
 ## Required options
 
-- `album_url`: the first Google Photos album share link. A second is optional and configured in the dashboard.
+- `album_url` (optional): existing installs can keep using this first Google
+  Photos share link. A first link saved under **Alben** takes precedence.
+  New installs can leave this blank and set both links in the dashboard.
 - `api_token`: a random secret with at least 16 characters. The same token will
   later be entered in the ESP32 firmware configuration.
 
@@ -84,9 +86,9 @@ panel.
 - **Fotos** opens first. It shows the current and next photos, photo picking,
   manual focus, the queue, and the physical frame status.
 - **Alben** shows both Google Photos albums, their counts and last successful
-  sync. Paste a share link and choose **Zweites Album hinzufügen** to add a
-  second album. Both albums feed one rotation; identical Google Photos item
-  IDs appear once. **Jetzt synchronisieren** checks both albums. If one fails,
+  sync. Paste or replace the first or second link in its own field.
+  Existing links are retained and not displayed in either field. Both albums
+  feed one rotation; identical Google Photos item IDs appear once. **Jetzt synchronisieren** checks both albums. If one fails,
   it keeps its last readable photos and the other album can still update.
   Replacing a link first checks the new album. Removing it takes photos
   supplied only by that album out of rotation; it does not delete anything in
