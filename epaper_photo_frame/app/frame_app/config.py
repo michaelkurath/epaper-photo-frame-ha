@@ -48,8 +48,6 @@ class Settings:
 
         album_url = str(option("album_url", "") or "").strip()
         api_token = str(option("api_token", "") or "").strip()
-        if not album_url:
-            raise ValueError("album_url is required")
         if len(api_token) < 16:
             raise ValueError("api_token must contain at least 16 characters")
 

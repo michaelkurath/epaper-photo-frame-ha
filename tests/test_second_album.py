@@ -10,13 +10,13 @@ from fastapi import HTTPException
 
 from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline
-from frame_app.main import save_second_album
+from frame_app.main import save_album_link
 from frame_app.models import AlbumSnapshot, SourcePhoto
-from frame_app.service import FrameService, SecondAlbumValidationError
+from frame_app.service import FrameService, AlbumLinkValidationError
 from frame_app.sources.google_photos import (
     GooglePhotosError, GooglePhotosPublicAlbum, _RestrictedRedirects,
 )
-from frame_app.storage import Catalogue, SECOND_ALBUM_URL_KEY
+from frame_app.storage import Catalogue, FIRST_ALBUM_URL_KEY, SECOND_ALBUM_URL_KEY
 
 
 FIRST = "https://photos.google.com/share/first?key=first-key"
@@ -71,7 +71,7 @@ class SecondAlbumTests(unittest.IsolatedAsyncioTestCase):
         self.db.sync(album("first", "a", "shared"))
         queued = self.db.queue_photo("a")
         with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("second", "b", "shared")):
-            status = await self.service.save_second_album(SECOND)
+            status = await self.service.save_album_link(2, SECOND)
         self.assertEqual(status["photo_count"], 3)
         self.assertEqual([a["photo_count"] for a in status["albums"]], [2, 2])
         self.assertEqual(self.db.queued_photo(), queued)
@@ -140,19 +140,90 @@ class SecondAlbumTests(unittest.IsolatedAsyncioTestCase):
         self.db.sync(album("first", "a"))
         self.db.sync_albums({2: album("second", "b")}, set(), second_url=SECOND)
         for url in (FIRST, "https://not-google.example/album"):
-            with self.assertRaises(SecondAlbumValidationError):
-                await self.service.save_second_album(url)
+            with self.assertRaises(AlbumLinkValidationError):
+                await self.service.save_album_link(2, url)
         with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("first", "a")):
-            with self.assertRaises(SecondAlbumValidationError):
-                await self.service.save_second_album(REPLACEMENT)
+            with self.assertRaises(AlbumLinkValidationError):
+                await self.service.save_album_link(2, REPLACEMENT)
         with patch.object(GooglePhotosPublicAlbum, "fetch",
                           side_effect=GooglePhotosError(REPLACEMENT)):
             with self.assertRaises(HTTPException) as response:
-                await save_second_album(self.service, {"url": REPLACEMENT})
+                await save_album_link("second", self.service, {"url": REPLACEMENT})
         self.assertEqual(response.exception.status_code, 502)
         self.assertNotIn(REPLACEMENT, response.exception.detail)
         self.assertEqual(self.db.get_state(SECOND_ALBUM_URL_KEY), SECOND)
         self.assertTrue(self.db.get_photo("b", active_only=True))
+
+    async def test_existing_primary_and_secondary_continue_without_reentry(self):
+        self.db.sync(album("first", "a", "shared"))
+        self.db.sync_albums({2: album("second", "shared", "b")}, set(), second_url=SECOND)
+        queued = self.db.queue_photo("shared")
+        reopened = Catalogue(self.path)
+        app = FrameService(self.service.settings, self.source, reopened, self.service.pipeline)
+        status = app.status()
+        self.assertTrue(status["albums"][0]["from_app_configuration"])
+        self.assertTrue(status["albums"][1]["configured"])
+        self.assertEqual(status["photo_count"], 3)
+        self.assertEqual(reopened.queued_photo(), queued)
+        self.assertNotIn(FIRST, repr(status))
+        self.assertNotIn(SECOND, repr(status))
+
+    async def test_replacing_first_preserves_second_and_survives_restart(self):
+        self.db.sync(album("first", "a", "shared"))
+        self.db.sync_albums({2: album("second", "shared", "b")}, set(), second_url=SECOND)
+        queued = self.db.queue_photo("shared")
+        with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("replacement", "new")):
+            status = await save_album_link("first", self.service, {"url": REPLACEMENT})
+        self.assertFalse(status["albums"][0]["from_app_configuration"])
+        self.assertEqual(status["albums"][0]["title"], "Replacement")
+        self.assertEqual(self.db.get_state(SECOND_ALBUM_URL_KEY), SECOND)
+        self.assertEqual(self.db.queued_photo(), queued)
+        self.assertEqual(self.db.get_state(FIRST_ALBUM_URL_KEY), REPLACEMENT)
+        self.assertNotIn(REPLACEMENT, repr(status))
+        reopened = Catalogue(self.path)
+        app = FrameService(self.service.settings, self.source, reopened, self.service.pipeline)
+
+        async def fetch_owned(reader):
+            return {REPLACEMENT: album("replacement", "fresh"),
+                    SECOND: album("second", "shared", "b")}[reader.album_url]
+
+        with patch.object(GooglePhotosPublicAlbum, "fetch", fetch_owned):
+            updated = await app.sync()
+        self.source.fetch.assert_not_awaited()
+        self.assertEqual(updated["photo_count"], 3)
+        self.assertTrue(reopened.get_photo("fresh", active_only=True))
+        self.assertEqual(reopened.queued_photo(), queued)
+
+    async def test_failed_primary_link_and_duplicate_leave_both_sources_intact(self):
+        self.db.sync(album("first", "a"))
+        self.db.sync_albums({2: album("second", "b")}, set(), second_url=SECOND)
+        queued = self.db.queue_photo("a")
+        with self.assertRaises(AlbumLinkValidationError):
+            await self.service.save_album_link(1, SECOND)
+        with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("second", "b")):
+            with self.assertRaises(AlbumLinkValidationError):
+                await self.service.save_album_link(1, REPLACEMENT)
+        with patch.object(GooglePhotosPublicAlbum, "fetch", side_effect=GooglePhotosError(REPLACEMENT)):
+            with self.assertRaises(HTTPException) as rejected:
+                await save_album_link("first", self.service, {"url": REPLACEMENT})
+        self.assertEqual(rejected.exception.status_code, 502)
+        self.assertNotIn(REPLACEMENT, rejected.exception.detail)
+        self.assertIsNone(self.db.get_state(FIRST_ALBUM_URL_KEY))
+        self.assertEqual(self.db.get_state(SECOND_ALBUM_URL_KEY), SECOND)
+        self.assertEqual(self.db.queued_photo(), queued)
+
+    async def test_starting_without_an_album_does_not_poll_a_provider(self):
+        settings = Settings(album_url="", api_token=self.service.settings.api_token,
+                            data_dir=self.service.settings.data_dir)
+        app = FrameService(settings, None, self.db, self.service.pipeline)
+        with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("first", "a")) as fetch:
+            initial = await app.sync()
+            fetch.assert_not_awaited()
+            self.assertFalse(initial["albums"][0]["configured"])
+            self.assertFalse(initial["albums"][1]["configured"])
+            status = await app.save_album_link(1, FIRST)
+        self.assertTrue(status["albums"][0]["configured"])
+        self.assertNotIn(FIRST, repr(status))
 
     async def test_overlap_has_an_independent_image_download_fallback(self):
         self.db.sync(album("first", "shared"))

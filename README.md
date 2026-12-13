@@ -6,9 +6,9 @@ It supports the 7.3-inch 800 x 480 panel with EE04 and the 13.3-inch
 caches metadata and images, converts photos to the six-colour display palette,
 and serves the next frame to an ESP32-based display controller.
 
-The first Google Photos album URL and device API token are runtime options.
-Add an optional second album through **Alben** in the Home Assistant sidebar.
-Neither share link nor the device token belongs in the repository.
+Add or replace both share links through **Alben** in the Home Assistant sidebar.
+Existing first-album configuration is still used until replaced. The device API
+token stays in the app configuration; never commit the token or a share link.
 
 ## Repository layout
 

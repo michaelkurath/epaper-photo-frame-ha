@@ -13,6 +13,7 @@ from frame_app.models import AlbumSnapshot, StoredPhoto
 QUEUED_PHOTO_KEY = "queued_photo"
 AUTO_PHOTO_KEY = "automatic_photo"
 DISPLAYED_PHOTO_KEY = "confirmed_display_photo"
+FIRST_ALBUM_URL_KEY = "first_album_url"
 SECOND_ALBUM_URL_KEY = "second_album_url"
 
 
@@ -126,12 +127,15 @@ class Catalogue:
         snapshots: dict[int, AlbumSnapshot],
         failed_slots: set[int],
         *,
+        first_url: str | None = None,
         second_url: str | None = None,
         now: int | None = None,
     ) -> None:
         timestamp = int(time.time()) if now is None else now
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if first_url is not None:
+                self._set_state_in(db, FIRST_ALBUM_URL_KEY, first_url)
             if second_url is not None:
                 self._set_state_in(db, SECOND_ALBUM_URL_KEY, second_url)
             for slot, snapshot in snapshots.items():
@@ -566,7 +570,7 @@ class Catalogue:
             self._set_state_in(db, "current_photo_id", photo_id)
             self._set_state_in(db, "last_frame_at", str(timestamp))
 
-    def status(self) -> dict[str, object]:
+    def status(self, *, first_configured_in_app: bool = True) -> dict[str, object]:
         with self._connect() as db:
             counts = db.execute(
                 """
@@ -584,9 +588,12 @@ class Catalogue:
         albums = []
         for slot, prefix in ((1, ""), (2, "second_")):
             last_sync = state.get(prefix + "last_sync")
+            saved_in_dashboard = bool(state.get(FIRST_ALBUM_URL_KEY if slot == 1 else SECOND_ALBUM_URL_KEY))
+            configured = saved_in_dashboard or (slot == 1 and first_configured_in_app)
             albums.append({
                 "slot": slot,
-                "configured": slot == 1 or bool(state.get(SECOND_ALBUM_URL_KEY)),
+                "configured": configured,
+                "from_app_configuration": configured and not saved_in_dashboard,
                 "title": state.get(prefix + "album_title"),
                 "photo_count": per_album.get(slot, 0),
                 "last_sync": int(last_sync) if last_sync else None,

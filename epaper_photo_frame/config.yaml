@@ -1,5 +1,5 @@
 name: "ePaper Photo Frame"
-version: "0.6.8"
+version: "0.6.9"
 slug: "epaper_photo_frame"
 description: >-
   Google Photos album, Spectra 6 image processing, and a local device API for
@@ -33,7 +33,7 @@ options:
   night_start: "23:00"
   night_end: "07:00"
 schema:
-  album_url: url
+  album_url: "url?"
   api_token: password
   album_poll_hours: "int(1,168)"
   frame_interval_hours: "int(1,168)"

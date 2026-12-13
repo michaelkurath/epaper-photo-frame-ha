@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
 from frame_app.image_pipeline import ImagePipeline
-from frame_app.service import FrameService, SecondAlbumValidationError
+from frame_app.service import FrameService, AlbumLinkValidationError
 from frame_app.sources.google_photos import GooglePhotosError, GooglePhotosPublicAlbum
 from frame_app.storage import Catalogue
 
@@ -156,7 +156,10 @@ async def lifespan(app: FastAPI):
         dither=dither,
         dither_strength=dither_strength,
     )
-    source = GooglePhotosPublicAlbum(settings.album_url)
+    source = (
+        GooglePhotosPublicAlbum(settings.album_url)
+        if GooglePhotosPublicAlbum.is_share_url(settings.album_url) else None
+    )
     pipeline = ImagePipeline(
         settings.dimensions,
         fit_mode=settings.fit_mode,
@@ -177,7 +180,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.8",
+    version="0.6.9",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -245,17 +248,19 @@ async def sync_now(current: FrameService = Depends(_service)) -> JSONResponse:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-# Only the authenticated Home Assistant Ingress can configure the second album.
+# Only authenticated Home Assistant Ingress can configure albums.
 # Share links are write-only; status responses expose no share keys or URLs.
-@app.put("/api/albums/second")
-async def save_second_album(
-    current: FrameService = Depends(_service), payload: object = Body(...),
+@app.put("/api/albums/{slot}")
+async def save_album_link(
+    slot: Literal["first", "second"],
+    current: FrameService = Depends(_service),
+    payload: object = Body(...),
 ) -> dict[str, object]:
     if not isinstance(payload, dict) or set(payload) != {"url"} or not isinstance(payload["url"], str):
         raise HTTPException(status_code=422, detail="Bitte einen Google-Fotos-Freigabelink eingeben.")
     try:
-        return await current.save_second_album(payload["url"])
-    except SecondAlbumValidationError as exc:
+        return await current.save_album_link(1 if slot == "first" else 2, payload["url"])
+    except AlbumLinkValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except GooglePhotosError as exc:
         raise HTTPException(

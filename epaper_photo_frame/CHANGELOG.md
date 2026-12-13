@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.9 - 2026-12-13
+
+- Add or replace both Google Photos links under **Alben**. Existing links
+  are carried forward; the first app configuration link remains the fallback
+  until replaced in the dashboard. Fresh installs can leave it unset.
+- Validate a replacement before switching, without exposing stored share
+  URLs in the dashboard or API. No firmware changes.
+
 ## 0.6.8 - 2026-12-13
 
 - Add an optional second Google Photos share link under **Alben**. Both albums
