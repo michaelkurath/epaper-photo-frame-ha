@@ -58,6 +58,26 @@ class RepositoryComplianceTests(unittest.TestCase):
         self.assertIn(f'__version__ = "{package_version}"', package_init)
         self.assertIn(f'version="{package_version}"', main)
 
+    def test_companion_has_separate_identity_port_and_fixed_geometry(self) -> None:
+        root = ROOT / "epaper_photo_frame_13_3"
+        config = (root / "config.yaml").read_text(encoding="utf-8")
+        self.assertIn('slug: "epaper_photo_frame_13_3"', config)
+        self.assertIn("  8080/tcp: 8081", config)
+        self.assertIn('  display_model: "list(spectra_13_3_ee02)"', config)
+        self.assertNotIn("spectra_7_3_ee04", config)
+        self.assertIn("boot: manual", config)
+        self.assertIn("  api_token: null", config)
+        self.assertIn("ingress: true", config)
+        self.assertNotIn("map:", config)
+        self.assertNotIn("host_network:", config)
+
+        dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(dockerfile, r"ARG FRAME_APP_COMMIT=[0-9a-f]{40}\n")
+        self.assertIn("ENV EPAPER_DISPLAY_MODEL=spectra_13_3_ee02", dockerfile)
+        self.assertIn('test "$(git -C /upstream rev-parse HEAD)"', dockerfile)
+        self.assertIn('profile epaper_photo_frame_13_3 flags=',
+                      (root / "apparmor.txt").read_text(encoding="utf-8"))
+
     def test_security_policy_documents_network_boundary(self) -> None:
         policy = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
         self.assertIn("do not expose port `8080` to the internet", policy)

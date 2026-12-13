@@ -28,6 +28,14 @@ Add the public repository
 Assistant App store. For local development, deployment through Samba's
 `local_apps` share remains available as an alternative.
 
+## Run two frames on one Home Assistant host
+
+Keep the original app for the existing 7.3-inch frame. Install the separate
+**ePaper Photo Frame 13.3** companion when the EE02 frame is ready. Each has its
+own albums, schedule, queue and device token; the companion's default host
+port is 8081 instead of 8080. See the
+[companion setup and bench checks](epaper_photo_frame_13_3/DOCS.md).
+
 ## Security
 
 The controller API on port `8080` currently uses HTTP with a bearer token and
