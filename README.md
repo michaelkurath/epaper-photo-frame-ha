@@ -2,12 +2,13 @@
 
 A Home Assistant App repository for a battery-powered Spectra 6 photo frame.
 It supports the 7.3-inch 800 x 480 panel with EE04 and the 13.3-inch
-1200 x 1600 panel with EE02. The App reads a public shared Google Photos album,
+1200 x 1600 panel with EE02. The App reads up to two publicly shared Google Photos albums,
 caches metadata and images, converts photos to the six-colour display palette,
 and serves the next frame to an ESP32-based display controller.
 
-The Google Photos album URL and device API token are runtime options. They are
-not committed to this repository.
+The first Google Photos album URL and device API token are runtime options.
+Add an optional second album through **Alben** in the Home Assistant sidebar.
+Neither share link nor the device token belongs in the repository.
 
 ## Repository layout
 

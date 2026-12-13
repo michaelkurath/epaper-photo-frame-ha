@@ -13,6 +13,7 @@ from frame_app.models import AlbumSnapshot, StoredPhoto
 QUEUED_PHOTO_KEY = "queued_photo"
 AUTO_PHOTO_KEY = "automatic_photo"
 DISPLAYED_PHOTO_KEY = "confirmed_display_photo"
+SECOND_ALBUM_URL_KEY = "second_album_url"
 
 
 class Catalogue:
@@ -47,6 +48,14 @@ class Catalogue:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS album_membership (
+                    slot INTEGER NOT NULL CHECK (slot IN (1, 2)),
+                    photo_id TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    PRIMARY KEY (slot, photo_id)
+                );
+                CREATE INDEX IF NOT EXISTS album_membership_photo
+                    ON album_membership (photo_id, slot);
                 CREATE TABLE IF NOT EXISTS devices (
                     id TEXT PRIMARY KEY,
                     firmware_version TEXT,
@@ -71,6 +80,12 @@ class Catalogue:
                 );
                 """
             )
+            # Existing active photos all belonged to the configured first album.
+            db.execute("BEGIN IMMEDIATE")
+            if self._state_in(db, "album_membership_migrated") is None:
+                db.execute("""INSERT OR IGNORE INTO album_membership (slot, photo_id, source_url)
+                              SELECT 1, id, source_url FROM photos WHERE active = 1""")
+                self._set_state_in(db, "album_membership_migrated", "1")
             # Upgrade existing catalogues without dropping telemetry or
             # inferring a refresh from a historical sleeping report.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(devices)")}
@@ -104,41 +119,82 @@ class Catalogue:
                     self._set_state_in(db, DISPLAYED_PHOTO_KEY, prior["id"])
 
     def sync(self, snapshot: AlbumSnapshot, now: int | None = None) -> None:
-        timestamp = now or int(time.time())
+        self.sync_albums({1: snapshot}, set(), now=now)
+
+    def sync_albums(
+        self,
+        snapshots: dict[int, AlbumSnapshot],
+        failed_slots: set[int],
+        *,
+        second_url: str | None = None,
+        now: int | None = None,
+    ) -> None:
+        timestamp = int(time.time()) if now is None else now
         with self._connect() as db:
-            db.execute("UPDATE photos SET active = 0")
-            for photo in snapshot.photos:
-                db.execute(
-                    """
-                    INSERT INTO photos (
-                        id, source_url, width, height, created_at,
-                        discovered_at, last_seen_at, active
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-                    ON CONFLICT(id) DO UPDATE SET
-                        source_url = excluded.source_url,
-                        width = excluded.width,
-                        height = excluded.height,
-                        created_at = excluded.created_at,
-                        last_seen_at = excluded.last_seen_at,
-                        active = 1
-                    """,
-                    (
-                        photo.id,
-                        photo.url,
-                        photo.width,
-                        photo.height,
-                        photo.created_at,
-                        timestamp,
-                        timestamp,
-                    ),
-                )
-            for key in (QUEUED_PHOTO_KEY, AUTO_PHOTO_KEY):
-                if self._pending_in(db, key) is None:
-                    db.execute("DELETE FROM state WHERE key = ?", (key,))
-            self._set_state_in(db, "album_id", snapshot.id)
-            self._set_state_in(db, "album_title", snapshot.title)
-            self._set_state_in(db, "last_sync", str(timestamp))
-            self._set_state_in(db, "last_error", "")
+            db.execute("BEGIN IMMEDIATE")
+            if second_url is not None:
+                self._set_state_in(db, SECOND_ALBUM_URL_KEY, second_url)
+            for slot, snapshot in snapshots.items():
+                db.execute("DELETE FROM album_membership WHERE slot = ?", (slot,))
+                for photo in snapshot.photos:
+                    db.execute(
+                        """
+                        INSERT INTO photos (
+                            id, source_url, width, height, created_at, discovered_at, last_seen_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            width = COALESCE(excluded.width, photos.width),
+                            height = COALESCE(excluded.height, photos.height),
+                            created_at = COALESCE(excluded.created_at, photos.created_at),
+                            last_seen_at = excluded.last_seen_at
+                        """,
+                        (photo.id, photo.url, photo.width, photo.height, photo.created_at,
+                         timestamp, timestamp),
+                    )
+                    db.execute("""INSERT OR REPLACE INTO album_membership (slot, photo_id, source_url)
+                                  VALUES (?, ?, ?)""", (slot, photo.id, photo.url))
+                prefix = "" if slot == 1 else "second_"
+                self._set_state_in(db, prefix + "album_id", snapshot.id)
+                self._set_state_in(db, prefix + "album_title", snapshot.title)
+                self._set_state_in(db, prefix + "last_sync", str(timestamp))
+                self._set_state_in(db, prefix + "last_error", "")
+            for slot in failed_slots:
+                prefix = "" if slot == 1 else "second_"
+                self._set_state_in(db, prefix + "last_error",
+                                   "Album nicht erreichbar oder nicht vollständig lesbar.")
+            # Update the union once, after all valid snapshots have landed. A photo
+            # can move between sources during one sync without losing its queue.
+            if snapshots:
+                self._reconcile_album_membership(db)
+
+    @classmethod
+    def _reconcile_album_membership(cls, db: sqlite3.Connection) -> None:
+        db.execute("""UPDATE photos SET active = EXISTS (
+                          SELECT 1 FROM album_membership AS m WHERE m.photo_id = photos.id
+                      )""")
+        db.execute("""UPDATE photos SET source_url = (
+                          SELECT m.source_url FROM album_membership AS m
+                          WHERE m.photo_id = photos.id ORDER BY m.slot LIMIT 1
+                      ) WHERE active = 1""")
+        for key in (QUEUED_PHOTO_KEY, AUTO_PHOTO_KEY):
+            if cls._pending_in(db, key) is None:
+                db.execute("DELETE FROM state WHERE key = ?", (key,))
+
+    def remove_second_album(self) -> None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM album_membership WHERE slot = 2")
+            db.execute("""DELETE FROM state WHERE key IN (
+                          'second_album_url', 'second_album_id', 'second_album_title',
+                          'second_last_sync', 'second_last_error')""")
+            self._reconcile_album_membership(db)
+
+    def photo_urls(self, photo_id: str) -> tuple[str, ...]:
+        with self._connect() as db:
+            urls = db.execute("""
+                SELECT source_url FROM album_membership WHERE photo_id = ? ORDER BY slot
+            """, (photo_id,)).fetchall()
+        return tuple(dict.fromkeys(row["source_url"] for row in urls))
 
     @staticmethod
     def _set_state_in(db: sqlite3.Connection, key: str, value: str) -> None:
@@ -521,8 +577,23 @@ class Catalogue:
                 """
             ).fetchone()
             state_rows = db.execute("SELECT key, value FROM state").fetchall()
+            per_album = {row["slot"]: row["count"] for row in db.execute(
+                "SELECT slot, COUNT(*) AS count FROM album_membership GROUP BY slot"
+            )}
         state = {row["key"]: row["value"] for row in state_rows}
+        albums = []
+        for slot, prefix in ((1, ""), (2, "second_")):
+            last_sync = state.get(prefix + "last_sync")
+            albums.append({
+                "slot": slot,
+                "configured": slot == 1 or bool(state.get(SECOND_ALBUM_URL_KEY)),
+                "title": state.get(prefix + "album_title"),
+                "photo_count": per_album.get(slot, 0),
+                "last_sync": int(last_sync) if last_sync else None,
+                "error": state.get(prefix + "last_error") or None,
+            })
         return {
+            "albums": albums,
             "album_title": state.get("album_title"),
             "photo_count": int(counts["total"] or 0),
             "new_photo_count": int(counts["new_count"] or 0),

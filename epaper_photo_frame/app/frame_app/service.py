@@ -5,13 +5,20 @@ import hashlib
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline, RENDER_CACHE_VERSION
-from frame_app.models import StoredPhoto
+from frame_app.models import AlbumSnapshot, StoredPhoto
 from frame_app.sources.base import PhotoSource
-from frame_app.storage import Catalogue, DISPLAYED_PHOTO_KEY
+from frame_app.sources.google_photos import (
+    GooglePhotosError, GooglePhotosPublicAlbum, is_google_image_url, open_google_image,
+)
+from frame_app.storage import Catalogue, DISPLAYED_PHOTO_KEY, SECOND_ALBUM_URL_KEY
+
+
+class SecondAlbumValidationError(ValueError):
+    """A safe, user-facing validation error for the second album form."""
 
 
 class FrameService:
@@ -121,22 +128,18 @@ class FrameService:
     @staticmethod
     def _download_url(source_url: str) -> str:
         parsed = urlparse(source_url)
-        hostname = parsed.hostname or ""
-        if parsed.scheme != "https" or not (
-            hostname == "googleusercontent.com"
-            or hostname.endswith(".googleusercontent.com")
-        ):
+        if not is_google_image_url(source_url):
             raise ValueError("Image host is not allowed")
         return source_url if "=" in parsed.path.rsplit("/", 1)[-1] else f"{source_url}=w2400-h2400"
 
-    def _download_sync(self, photo: StoredPhoto, destination: Path) -> None:
+    def _download_sync(self, source_url: str, destination: Path) -> None:
         request = Request(
-            self._download_url(photo.source_url),
+            self._download_url(source_url),
             headers={"User-Agent": "ePaperPhotoFrame/0.1"},
         )
         temporary = destination.with_suffix(".tmp")
         try:
-            with urlopen(request, timeout=45) as response:
+            with open_google_image(request, timeout=45) as response:
                 content_type = response.headers.get("content-type", "")
                 if not content_type.startswith("image/"):
                     raise ValueError("Photo download did not return an image")
@@ -155,7 +158,14 @@ class FrameService:
             raise
 
     async def _download(self, photo: StoredPhoto, destination: Path) -> None:
-        await asyncio.to_thread(self._download_sync, photo, destination)
+        urls = self.catalogue.photo_urls(photo.id) or (photo.source_url,)
+        for url in urls:
+            try:
+                await asyncio.to_thread(self._download_sync, url, destination)
+                return
+            except (OSError, ValueError, GooglePhotosError):
+                continue
+        raise GooglePhotosError("Photo could not be downloaded from its albums")
 
     async def _ensure_render(self, photo: StoredPhoto) -> tuple[Path, Path]:
         original, png, raw = self._paths(photo.id)
@@ -177,16 +187,50 @@ class FrameService:
 
     async def sync(self) -> dict[str, object]:
         async with self._sync_lock:
-            try:
-                snapshot = await self.source.fetch()
-                self.catalogue.sync(snapshot)
-                preview = self.catalogue.preview_photo()
-                if preview:
-                    await self._ensure_render(preview)
-            except Exception as exc:
-                safe_error = f"{type(exc).__name__}: synchronization failed"
-                self.catalogue.set_state("last_error", safe_error)
-                raise
+            second_url = self.catalogue.get_state(SECOND_ALBUM_URL_KEY)
+
+            async def fetch(slot: int) -> AlbumSnapshot:
+                source = self.source if slot == 1 else GooglePhotosPublicAlbum(second_url or "")
+                snapshot = await source.fetch()
+                if not snapshot.photos:
+                    raise GooglePhotosError("Album contains no readable photos")
+                return snapshot
+
+            slots = (1, 2) if second_url else (1,)
+            results = await asyncio.gather(*(fetch(slot) for slot in slots), return_exceptions=True)
+            snapshots: dict[int, AlbumSnapshot] = {}
+            failures: set[int] = set()
+            for slot, result in zip(slots, results, strict=True):
+                if isinstance(result, asyncio.CancelledError):
+                    raise result
+                if isinstance(result, Exception):
+                    failures.add(slot)
+                else:
+                    snapshots[slot] = result
+            self.catalogue.sync_albums(snapshots, failures)
+            if not snapshots:
+                raise GooglePhotosError("Keine Alben synchronisiert. Vorhandene Fotos bleiben erhalten.")
+            return self.status()
+
+    async def save_second_album(self, url: str) -> dict[str, object]:
+        url = url.strip()
+        if len(url) > 2048 or not GooglePhotosPublicAlbum.is_share_url(url):
+            raise SecondAlbumValidationError("Bitte einen HTTPS-Freigabelink von Google Fotos eingeben.")
+        if url == self.settings.album_url:
+            raise SecondAlbumValidationError("Dieses Album ist bereits als erstes Album eingerichtet.")
+        async with self._sync_lock:
+            snapshot = await GooglePhotosPublicAlbum(url).fetch()
+            if not snapshot.photos:
+                raise GooglePhotosError("Album contains no readable photos")
+            if snapshot.id == self.catalogue.get_state("album_id"):
+                raise SecondAlbumValidationError("Dieses Album ist bereits als erstes Album eingerichtet.")
+            # The old link and its photos stay configured until the new one works.
+            self.catalogue.sync_albums({2: snapshot}, set(), second_url=url)
+            return self.status()
+
+    async def remove_second_album(self) -> dict[str, object]:
+        async with self._sync_lock:
+            self.catalogue.remove_second_album()
             return self.status()
 
     async def preview_frame(self, mode: str | None = None) -> tuple[StoredPhoto, Path, Path]:

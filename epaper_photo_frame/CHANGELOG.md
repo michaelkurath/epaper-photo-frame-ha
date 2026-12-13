@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.8 - 2026-12-13
+
+- Add an optional second Google Photos share link under **Alben**. Both albums
+  feed one slideshow, without repeating overlapping photos.
+- Sync albums independently and keep each last readable copy if sync is
+  incomplete or fails. Existing settings, photo history and the queue migrate.
+- The new link stays on Home Assistant. No change to the display firmware.
+
 ## 0.6.7 - 2026-12-13
 
 - Split the dashboard into Fotos, Alben, Einstellungen and Tests. Keep the

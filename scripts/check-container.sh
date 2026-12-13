@@ -28,7 +28,7 @@ for _ in $(seq 1 45); do
     "http://127.0.0.1:${host_port}/health" \
     | grep --quiet '"status":"ok"'; then
     # Dashboard routes must stay behind authenticated Home Assistant Ingress.
-    for route in schedule frame-status photo-queue slideshow slideshow/current.png slideshow/next.png; do
+    for route in albums/second schedule frame-status photo-queue slideshow slideshow/current.png slideshow/next.png; do
       for method in GET PUT DELETE; do
         result="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
           --request "${method}" "http://127.0.0.1:${host_port}/api/${route}")"
