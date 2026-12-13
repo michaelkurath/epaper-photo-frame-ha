@@ -4,6 +4,7 @@
 
 #include "../ee02_photo_frame/firmware_core.h"
 #include "../ee04_photo_frame/battery_voltage.h"
+#include "../ee04_photo_frame/next_button.h"
 
 int main() {
   using namespace photo_frame;
@@ -44,6 +45,31 @@ int main() {
   assert(batteryMillivolts(boundary) == 4350);
   boundary.fill(2176);
   assert(batteryMillivolts(boundary) == 0);
+
+  static_assert(!shouldAdvance(FrameTrigger::reset, false));
+  static_assert(!shouldAdvance(FrameTrigger::reset, true));
+  static_assert(!shouldAdvance(FrameTrigger::timer, false));
+  static_assert(shouldAdvance(FrameTrigger::timer, true));
+  static_assert(shouldAdvance(FrameTrigger::nextButton, false));
+  static_assert(shouldAdvance(FrameTrigger::nextButton, true));
+
+  NextButton button;
+  button.prime(false, 100);
+  assert(!button.update(true, 120));    // first bouncing contact
+  assert(!button.update(false, 126));
+  assert(!button.update(true, 133));
+  assert(!button.update(true, 162));
+  assert(button.update(true, 163));    // one stable press
+  assert(!button.update(true, 500));
+  button.prime(true, 20000);           // button held through a refresh
+  assert(!button.update(true, 20100));
+  assert(!button.update(false, 20120));
+  assert(!button.update(false, 20150));
+  assert(!button.update(true, 20200));
+  assert(button.update(true, 20230));  // a fresh press after release
+  button.prime(false, UINT32_MAX - 20);
+  assert(!button.update(true, UINT32_MAX - 10));
+  assert(button.update(true, 20));     // elapsed time crosses millis() wrap
 
   int minutes = -1;
   assert(parseClock("23:45", minutes) && minutes == 1425);

@@ -16,5 +16,8 @@
 // Read-only telemetry; does not change the charger or identify the power source.
 #define ENABLE_BATTERY_TELEMETRY false
 
+// KEY1 requests the next photo in both bench and deep-sleep mode.
+#define ENABLE_NEXT_BUTTON true
+
 // Zurich/central-European time including daylight-saving transitions.
 #define TIME_ZONE_RULE "CET-1CEST,M3.5.0,M10.5.0/3"

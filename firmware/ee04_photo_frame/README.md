@@ -1,4 +1,4 @@
-# EE04 / 7.3-inch controller firmware 0.2.2-ha
+# EE04 / 7.3-inch controller firmware 0.2.3-ha
 
 Controller firmware for this exact hardware combination:
 
@@ -13,13 +13,14 @@ photo selection, cropping, colour conversion and dithering. The controller
 validates and displays the prepared six-colour RAW frame, reports its state,
 and sleeps.
 
-## What version 0.2.2-ha does
+## What version 0.2.3-ha does
 
 1. Connect to 2.4 GHz Wi-Fi.
 2. Read and validate the exact `spectra_7_3_ee04` display profile, geometry,
    frame interval, server time and night window from `/api/device/config`.
 3. Select 480 x 800 portrait or 800 x 480 landscape rotation from the server.
-4. Download `current.raw` on the first boot and `next.raw` after later wakes.
+4. Download `current.raw` on boot or RESET, and `next.raw` after a KEY1
+   press or a scheduled wake following a successful refresh.
 5. Validate HTTP metadata, exactly 192,000 bytes, 384,000 pixels and every
    4-bit palette index before refreshing the panel.
 6. Report `awake`, `displayed`, `sleeping`, or `error` to Home Assistant.
@@ -70,6 +71,36 @@ validated 192,000-byte count, and the display refresh. It also appears under
 controller telemetry in the App's Web UI. Only then change
 `ENABLE_DEEP_SLEEP` to `true` and upload again.
 
+## KEY1: next photo
+
+Use the **first user button beside the green CHG LED**, labelled **KEY1** on
+the EE04 PCB (GPIO2 / D1). The [Seeed EE04 button guide](https://wiki.seeedstudio.com/ee04_with_platformio/#user-button)
+identifies the three active-low switches. No additional wiring is needed.
+
+- One deliberate press requests the queued photo, or the next automatic
+  selection when nothing is queued. The app clears the queue only after the
+  controller confirms that the photo was refreshed.
+- With deep sleep off (USB bench mode), press when the frame has finished
+  refreshing. The firmware ignores contact bounce and does not repeat a
+  held button or queue more presses during a refresh.
+- With deep sleep on, KEY1 wakes the frame; the timer continues to work too.
+  If KEY1 is still held when the frame goes back to sleep, it falls back to
+  the timer for that cycle so a stuck switch cannot cause a wake loop.
+- **RESET** still boots and reloads the current photo, unless a manually
+  queued photo is pending. KEY1 and RESET both respect the night pause.
+- The button is enabled by default. Set `#define ENABLE_NEXT_BUTTON false`
+  in your local `secrets.h` to turn it off. No Home Assistant app update is
+  required if the app already offers the photo queue.
+
+For hardware validation, first test a queued and an automatic advance on
+USB with deep sleep off. Verify that RESET reloads the same photo with no
+manual queue, one held press gives only one change, and a night-window
+press does not refresh. Then enable deep sleep and confirm two short KEY1
+presses can each wake and refresh from sleep, with a release between them.
+Check a scheduled wake still works without a press. The bench checks can
+be done before installing a battery, but don't flash again if planning
+to roll in the battery test at the same time.
+
 ## Battery voltage check (optional)
 
 1. Use Home Assistant app 0.6.6 or later. Copy your existing local `secrets.h`
@@ -111,7 +142,7 @@ unverified board/pack combination.
 ## Deferred until the first hardware test
 
 - confirmation of refresh timing and rotation on the physical P073_SP6 panel;
-- physical button assignments;
+- hardware confirmation of KEY1 wake, debounce and case access;
 - physical battery-voltage calibration, charging telemetry and low-battery alerts;
 - optional orientation sensor;
 - captive-portal provisioning and OTA updates;
