@@ -285,3 +285,15 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.slideshow(), {
                 "current_photo_id": "red", "next_photo_id": "blue", "next_mode": "automatic",
             })
+
+    async def test_focus_changes_only_the_photo_identified_in_the_preview(self):
+        async with lifespan(app):
+            _, hs, _ = await request("GET", "/api/preview.png")
+            photo_id = hs[b"x-frame-id"].decode()
+            request_body = {"x": .3, "y": .6, "photo_id": photo_id}
+            self.assertEqual((await request("POST", "/api/frame/focus", payload=request_body))[0], 200)
+            self.assertEqual(self.catalogue.get_focus(photo_id), (.3, .6))
+            await request("POST", "/api/frame/next")
+            self.assertEqual((await request("POST", "/api/frame/focus", payload=request_body))[0], 422)
+            self.assertEqual((await request("DELETE", f"/api/frame/focus?photo_id={photo_id}"))[0], 404)
+            self.assertEqual(self.catalogue.get_focus(photo_id), (.3, .6))

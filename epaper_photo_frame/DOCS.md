@@ -165,10 +165,14 @@ commissioning steps.
 - A failed album refresh preserves the cache and the last rendered frame.
 - The controller, not Home Assistant, owns deep sleep. The App exposes the
   configured frame and night intervals through `/api/device/config`.
-- Smart Crop accepts a configurable 0–40% of unused display area. At the 15%
-  default it keeps the full photo when that already fills at least 85% of the
-  display; otherwise it crops only enough to reach 85% coverage. A value of 0%
-  forces a borderless crop, while larger values preserve more of the photo.
+- **Füllen (Beschnitt)** is full bleed and follows the detected faces or your
+  manual focus. If the faces don't all fit, it favours the largest; a tight crop
+  can still cut off parts of the photo. **Intelligenter Ausschnitt** will zoom
+  out to keep detected faces. At the default 15% unused area it aims for at
+  least 85% coverage, but can leave a wider border to protect faces or avoid a
+  severely cropped photo without reliable detection. **Ganzes Bild** never
+  crops. Tap the actual photo in either cropping mode to set a manual focus;
+  tapping a blank border has no effect.
 - Dithering strength is configurable from 0–100%. A value of 0% produces calm,
   hard colour areas; 100% uses full Floyd-Steinberg error diffusion. The 50%
   default first moves colours closer to the Spectra 6 palette and then applies

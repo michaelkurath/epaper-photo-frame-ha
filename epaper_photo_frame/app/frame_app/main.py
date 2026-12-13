@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
@@ -76,6 +77,7 @@ class QueuedPhotoOptions(BaseModel):
 class FocusOptions(BaseModel):
     x: float
     y: float
+    photo_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class DeviceReport(BaseModel):
@@ -174,7 +176,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.4",
+    version="0.6.5",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -295,7 +297,12 @@ async def preview(current: FrameService = Depends(_service)) -> FileResponse:
         raise HTTPException(
             status_code=500, detail=f"{type(exc).__name__}: frame processing failed"
         ) from exc
-    return FileResponse(png, media_type="image/png", headers={"X-Frame-Id": photo.id})
+    headers = {"X-Frame-Id": photo.id, "Cache-Control": "no-store"}
+    if mapping := ImagePipeline.preview_mapping(png):
+        headers["X-Frame-Map"] = mapping
+    if focus := current.catalogue.get_focus(photo.id):
+        headers["X-Frame-Focus"] = json.dumps(focus, separators=(",", ":"))
+    return FileResponse(png, media_type="image/png", headers=headers)
 
 
 async def _select_preview(mode: str, current: FrameService) -> dict[str, str]:
@@ -346,7 +353,7 @@ async def set_frame_focus(
     options: FocusOptions, current: FrameService = Depends(_service)
 ) -> dict[str, object]:
     try:
-        focus = await current.set_focus(options.x, options.y)
+        focus = await current.set_focus(options.x, options.y, photo_id=options.photo_id)
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"focus_point": focus}
@@ -354,10 +361,10 @@ async def set_frame_focus(
 
 @app.delete("/api/frame/focus")
 async def clear_frame_focus(
-    current: FrameService = Depends(_service),
+    photo_id: str | None = None, current: FrameService = Depends(_service),
 ) -> dict[str, object]:
     try:
-        await current.clear_focus()
+        await current.clear_focus(photo_id=photo_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"focus_point": None}
