@@ -62,10 +62,11 @@ Endpoints:
 
 - `GET /api/device/config`: protocol version, display geometry, palette, exact
   RAW size, sleep interval, and night pause.
-- `GET /api/device/current.png`: current rendered frame, without advancing.
-- `GET /api/device/current.raw`: current packed frame, without advancing.
-- `POST /api/device/next.png`: select and return the next rendered frame.
-- `POST /api/device/next.raw`: the same frame as packed 4-bit palette indices.
+- `GET /api/device/current.png` / `current.raw`: current frame, or the planned
+  frame on first boot or when a manual override is pending.
+- `POST /api/device/next.png` / `next.raw`: return the planned next frame,
+  as PNG or packed 4-bit palette indices respectively. Repeat requests keep
+  that selection until a physical controller confirms display.
 - `POST /api/device/report`: record controller state, displayed frame, battery,
   Wi-Fi signal, and cycle duration.
 
@@ -99,16 +100,25 @@ does not claim that the frame is offline. Night-pause reports do not provide
 a wake estimate. For existing devices, a refresh time becomes known once the
 frame sends a successful display report.
 
-## Show a photo next
+## Automatic slideshow and manual override
 
-Use **Dieses Foto als Nächstes anzeigen** below the preview to queue that photo.
-The next eligible wake fetches it instead of the normal rotation. This does
-not wake the frame early or override its night pause. The queue holds one
-photo, survives an app restart, and stays pending until a physical frame reports
-that it displayed it. A different choice replaces the pending photo; use
-**Vormerkung aufheben** to cancel a photo that hasn't been downloaded. If the
-photo is removed from the album, its queue entry is removed on the next sync.
-The controller simulator does not consume the queue.
+**Bildwechsel** shows **Aktuell auf dem Rahmen** (the photo last confirmed by
+the physical frame) and **Als Nächstes** (the planned next photo). On an existing
+installation, the current image can remain unknown until the next confirmed
+refresh. Browsing the lower preview does not change either photo on the frame.
+
+**Automatisch** selects a photo for the scheduled rotation and holds that
+selection through app restarts and retries until a physical refresh is
+confirmed. To override one refresh, browse to a photo and choose
+**Dieses Foto als Nächstes anzeigen**. **Zurück zu Automatisch** cancels the
+manual choice; a download already in progress cannot be recalled. Automatic
+rotation resumes after a manual choice is displayed. An album sync removes a
+pending photo if it is no longer in the album. Previewing and simulation don't
+consume the plan, wake the hardware early, or bypass the night pause.
+
+RESET normally redraws the current photo; it shows a pending manual override
+instead when outside the night pause. The ePaper firmware does not need an
+update for these dashboard features.
 
 ## Controller simulator
 
@@ -149,7 +159,7 @@ commissioning steps.
 ## Operational behaviour
 
 - Album metadata refreshes at startup and then at the configured interval.
-- Newly discovered photos are shown before already-used photos.
+- New automatic selections prefer unseen photos before already-used photos.
 - Afterwards selection is random, excluding the immediately previous image.
 - Originals and rendered files are cached in the persistent App data volume.
 - A failed album refresh preserves the cache and the last rendered frame.

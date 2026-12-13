@@ -174,7 +174,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.3",
+    version="0.6.4",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -265,10 +265,30 @@ async def cancel_photo_queue(current: FrameService = Depends(_service)) -> dict[
     return {"photo_id": None}
 
 
+@app.get("/api/slideshow")
+async def slideshow(current: FrameService = Depends(_service)) -> dict[str, str | None]:
+    plan = current.catalogue.slideshow()
+    return {key: plan[key] for key in ("current_photo_id", "next_photo_id", "next_mode")}
+
+
+@app.get("/api/slideshow/{slot}.png", response_class=FileResponse)
+async def slideshow_image(
+    slot: Literal["current", "next"], photo_id: str,
+    current: FrameService = Depends(_service),
+) -> FileResponse:
+    try:
+        png = await current.slideshow_preview(slot, photo_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Slideshow preview unavailable") from exc
+    return FileResponse(png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/preview.png", response_class=FileResponse)
 async def preview(current: FrameService = Depends(_service)) -> FileResponse:
     try:
-        photo, png, _ = await current.current_frame()
+        photo, png, _ = await current.preview_frame()
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -280,12 +300,7 @@ async def preview(current: FrameService = Depends(_service)) -> FileResponse:
 
 async def _select_preview(mode: str, current: FrameService) -> dict[str, str]:
     try:
-        if mode == "previous":
-            photo, _, _ = await current.previous_frame()
-        elif mode == "random":
-            photo, _, _ = await current.random_frame()
-        else:
-            photo, _, _ = await current.next_frame()
+        photo, _, _ = await current.preview_frame(mode)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -355,23 +370,19 @@ async def device_config(current: FrameService = Depends(_device_auth)) -> dict[s
 
 @app.post("/api/device/report")
 async def device_report(
-    report: DeviceReport, current: FrameService = Depends(_device_auth)
+    report: DeviceReport, request: Request, current: FrameService = Depends(_device_auth)
 ) -> dict[str, object]:
-    return current.record_device_report(report.model_dump())
+    data = report.model_dump()
+    if request.headers.get("X-Frame-Simulator") == "1":
+        data["device_id"] = "browser-simulator"
+    return current.record_device_report(data)
 
 
 async def _frame_response(
     current: FrameService, *, advance: bool, raw: bool, simulator: bool = False
 ) -> FileResponse:
     try:
-        pending = await current.queued_frame() if raw and not simulator else None
-        if pending is not None:
-            frame_id, selected = pending
-        else:
-            photo, png_path, raw_path = (
-                await current.next_frame() if advance else await current.current_frame()
-            )
-            frame_id, selected = photo.id, raw_path if raw else png_path
+        frame_id, selected = await current.device_frame(advance=advance, raw=raw, simulator=simulator)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     media_type = "application/octet-stream" if raw else "image/png"
@@ -390,8 +401,9 @@ async def _frame_response(
 
 
 @app.get("/api/device/current.png", response_class=FileResponse)
-async def device_current_png(current: FrameService = Depends(_device_auth)) -> FileResponse:
-    return await _frame_response(current, advance=False, raw=False)
+async def device_current_png(request: Request, current: FrameService = Depends(_device_auth)) -> FileResponse:
+    return await _frame_response(current, advance=False, raw=False,
+                                 simulator=request.headers.get("X-Frame-Simulator") == "1")
 
 
 @app.get("/api/device/current.raw", response_class=FileResponse)
@@ -405,8 +417,9 @@ async def device_current_raw(
 
 
 @app.post("/api/device/next.png", response_class=FileResponse)
-async def device_next_png(current: FrameService = Depends(_device_auth)) -> FileResponse:
-    return await _frame_response(current, advance=True, raw=False)
+async def device_next_png(request: Request, current: FrameService = Depends(_device_auth)) -> FileResponse:
+    return await _frame_response(current, advance=True, raw=False,
+                                 simulator=request.headers.get("X-Frame-Simulator") == "1")
 
 
 @app.post("/api/device/next.raw", response_class=FileResponse)

@@ -11,6 +11,8 @@ from frame_app.models import AlbumSnapshot, StoredPhoto
 
 
 QUEUED_PHOTO_KEY = "queued_photo"
+AUTO_PHOTO_KEY = "automatic_photo"
+DISPLAYED_PHOTO_KEY = "confirmed_display_photo"
 
 
 class Catalogue:
@@ -60,6 +62,11 @@ class Catalogue:
                     last_error_detail TEXT,
                     estimated_wake_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS photo_deliveries (
+                    delivery_id TEXT PRIMARY KEY,
+                    photo_id TEXT NOT NULL,
+                    acknowledged INTEGER NOT NULL DEFAULT 0
+                );
                 """
             )
             # Upgrade existing catalogues without dropping telemetry or
@@ -81,6 +88,16 @@ class Catalogue:
                 """UPDATE devices SET last_error_at = last_seen_at, last_error_detail = detail
                    WHERE status = 'error' AND last_error_at IS NULL"""
             )
+            # Older versions kept only the latest report. Seed from an explicit
+            # displayed report with a known photo, never from a browser preview.
+            if self._state_in(db, DISPLAYED_PHOTO_KEY) is None:
+                prior = db.execute(
+                    """SELECT p.id FROM devices d JOIN photos p ON p.id = d.frame_id
+                       WHERE d.status = 'displayed' AND d.id != 'browser-simulator'
+                       ORDER BY d.last_seen_at DESC LIMIT 1"""
+                ).fetchone()
+                if prior:
+                    self._set_state_in(db, DISPLAYED_PHOTO_KEY, prior["id"])
 
     def sync(self, snapshot: AlbumSnapshot, now: int | None = None) -> None:
         timestamp = now or int(time.time())
@@ -111,16 +128,9 @@ class Catalogue:
                         timestamp,
                     ),
                 )
-            queued = db.execute(
-                "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
-            ).fetchone()
-            if queued is not None:
-                queued_id = json.loads(queued["value"])["photo_id"]
-                active = db.execute(
-                    "SELECT 1 FROM photos WHERE id = ? AND active = 1", (queued_id,)
-                ).fetchone()
-                if not active:
-                    db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
+            for key in (QUEUED_PHOTO_KEY, AUTO_PHOTO_KEY):
+                if self._pending_in(db, key) is None:
+                    db.execute("DELETE FROM state WHERE key = ?", (key,))
             self._set_state_in(db, "album_id", snapshot.id)
             self._set_state_in(db, "album_title", snapshot.title)
             self._set_state_in(db, "last_sync", str(timestamp))
@@ -142,8 +152,28 @@ class Catalogue:
 
     def get_state(self, key: str) -> str | None:
         with self._connect() as db:
-            row = db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+            return self._state_in(db, key)
+
+    @staticmethod
+    def _state_in(db: sqlite3.Connection, key: str) -> str | None:
+        row = db.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
         return str(row["value"]) if row else None
+
+    @classmethod
+    def _pending_in(cls, db: sqlite3.Connection, key: str) -> dict[str, str] | None:
+        value = cls._state_in(db, key)
+        if not value:
+            return None
+        try:
+            pending = json.loads(value)
+            if not isinstance(pending["photo_id"], str) or not isinstance(pending["delivery_id"], str):
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
+        active = db.execute(
+            "SELECT 1 FROM photos WHERE id = ? AND active = 1", (pending["photo_id"],)
+        ).fetchone()
+        return pending if active else None
 
     def queue_photo(self, photo_id: str) -> dict[str, str]:
         pending = {"photo_id": photo_id, "delivery_id": f"queue-{uuid4().hex}"}
@@ -158,48 +188,74 @@ class Catalogue:
 
     def queued_photo(self) -> dict[str, str] | None:
         with self._connect() as db:
-            row = db.execute(
-                "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
-            ).fetchone()
-            if row is None:
-                return None
-            pending = json.loads(row["value"])
-            active = db.execute(
-                "SELECT 1 FROM photos WHERE id = ? AND active = 1",
-                (pending["photo_id"],),
-            ).fetchone()
-            return pending if active else None
+            return self._pending_in(db, QUEUED_PHOTO_KEY)
 
     def cancel_queued_photo(self) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
 
+    def slideshow(self) -> dict[str, str | None]:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            displayed = self._state_in(db, DISPLAYED_PHOTO_KEY)
+            baseline = displayed or self._state_in(db, "current_photo_id")
+            pending = self._pending_in(db, QUEUED_PHOTO_KEY)
+            if pending is not None:
+                return {"current_photo_id": displayed, "next_photo_id": pending["photo_id"],
+                        "next_mode": "manual", "delivery_id": pending["delivery_id"]}
+            pending = self._pending_in(db, AUTO_PHOTO_KEY)
+            if pending is not None and pending["photo_id"] == baseline:
+                alternative = db.execute(
+                    "SELECT 1 FROM photos WHERE active = 1 AND id != ? LIMIT 1", (baseline,)
+                ).fetchone()
+                if alternative:
+                    pending = None
+            if pending is None:
+                photo = self._choose_next_in(db, baseline)
+                if photo is not None:
+                    pending = {"photo_id": photo.id, "delivery_id": f"auto-{uuid4().hex}"}
+                    self._set_state_in(db, AUTO_PHOTO_KEY, json.dumps(pending))
+            return {"current_photo_id": displayed, "next_mode": "automatic",
+                    "next_photo_id": pending["photo_id"] if pending else None,
+                    "delivery_id": pending["delivery_id"] if pending else None}
+
+    def issue_photo(self, photo_id: str, delivery_id: str, mode: str) -> bool:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            chosen = self._pending_in(db, QUEUED_PHOTO_KEY)
+            if mode == "automatic" and chosen is None:
+                chosen = self._pending_in(db, AUTO_PHOTO_KEY)
+            if chosen != {"photo_id": photo_id, "delivery_id": delivery_id}:
+                return False
+            db.execute("INSERT OR IGNORE INTO photo_deliveries (delivery_id, photo_id) VALUES (?, ?)",
+                       (delivery_id, photo_id))
+            db.execute("""DELETE FROM photo_deliveries WHERE rowid IN (
+                            SELECT rowid FROM photo_deliveries ORDER BY rowid DESC LIMIT -1 OFFSET 64
+                          )""")
+            return True
+
     @classmethod
-    def _acknowledge_queue_in(
-        cls, db: sqlite3.Connection, delivery_id: str, timestamp: int
-    ) -> str | None:
-        row = db.execute(
-            "SELECT value FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,)
-        ).fetchone()
-        if row is None:
-            return None
-        pending = json.loads(row["value"])
-        if pending["delivery_id"] != delivery_id:
-            return None
-        removed = db.execute(
-            "DELETE FROM state WHERE key = ? AND value = ?",
-            (QUEUED_PHOTO_KEY, row["value"]),
-        )
-        if not removed.rowcount:
-            return None
-        photo_id = pending["photo_id"]
-        db.execute(
-            """
-            UPDATE photos SET shown_count = shown_count + 1, last_shown_at = ?
-            WHERE id = ? AND active = 1
-            """,
-            (timestamp, photo_id),
-        )
+    def _confirm_photo_in(cls, db: sqlite3.Connection, frame_id: str, timestamp: int) -> str:
+        prior = cls._state_in(db, DISPLAYED_PHOTO_KEY)
+        issued = db.execute("SELECT * FROM photo_deliveries WHERE delivery_id = ?", (frame_id,)).fetchone()
+        photo_id = issued["photo_id"] if issued else frame_id
+        if issued and issued["acknowledged"]:
+            return photo_id
+
+        for key in (QUEUED_PHOTO_KEY, AUTO_PHOTO_KEY):
+            pending = cls._pending_in(db, key)
+            if pending and pending["delivery_id"] == frame_id:
+                # Also support a matching manual download already in flight at upgrade.
+                photo_id = pending["photo_id"]
+                db.execute("DELETE FROM state WHERE key = ?", (key,))
+        if not db.execute("SELECT 1 FROM photos WHERE id = ?", (photo_id,)).fetchone():
+            return frame_id
+        if issued:
+            db.execute("UPDATE photo_deliveries SET acknowledged = 1 WHERE delivery_id = ?", (frame_id,))
+        if prior != photo_id or issued:
+            db.execute("UPDATE photos SET shown_count = shown_count + 1, last_shown_at = ? WHERE id = ?",
+                       (timestamp, photo_id))
+        cls._set_state_in(db, DISPLAYED_PHOTO_KEY, photo_id)
         cls._set_state_in(db, "current_photo_id", photo_id)
         cls._set_state_in(db, "last_frame_at", str(timestamp))
         return photo_id
@@ -245,13 +301,14 @@ class Catalogue:
             else None
         )
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             if (
                 device_id != "browser-simulator" and status == "displayed"
-                and frame_id is not None and frame_id.startswith("queue-")
+                and frame_id is not None
             ):
                 # Persist the successful display and clear the matching queue
                 # item together, not on download or a simulator report.
-                frame_id = self._acknowledge_queue_in(db, frame_id, timestamp) or frame_id
+                frame_id = self._confirm_photo_in(db, frame_id, timestamp)
             db.execute(
                 """
                 INSERT INTO devices (
@@ -333,9 +390,12 @@ class Catalogue:
             last_shown_at=row["last_shown_at"],
         )
 
-    def get_photo(self, photo_id: str) -> StoredPhoto | None:
+    def get_photo(self, photo_id: str, *, active_only: bool = False) -> StoredPhoto | None:
         with self._connect() as db:
-            row = db.execute("SELECT * FROM photos WHERE id = ?", (photo_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM photos WHERE id = ? AND (active = 1 OR ? = 0)",
+                (photo_id, active_only),
+            ).fetchone()
         return self._stored(row) if row else None
 
     def preview_photo(self) -> StoredPhoto | None:
@@ -352,29 +412,44 @@ class Catalogue:
     def choose_next(self) -> StoredPhoto | None:
         current_id = self.get_state("current_photo_id")
         with self._connect() as db:
-            unseen = db.execute(
+            return self._choose_next_in(db, current_id)
+
+    @classmethod
+    def _choose_next_in(cls, db: sqlite3.Connection, current_id: str | None) -> StoredPhoto | None:
+        unseen = db.execute(
                 """
                 SELECT * FROM photos
                 WHERE active = 1 AND shown_count = 0 AND id != COALESCE(?, '')
-                ORDER BY COALESCE(created_at, discovered_at) DESC
+                ORDER BY COALESCE(created_at, discovered_at) DESC, id
+                LIMIT 1
                 """,
                 (current_id,),
-            ).fetchall()
-            if unseen:
-                return self._stored(unseen[0])
-            rows = db.execute(
+        ).fetchone()
+        if unseen:
+            return cls._stored(unseen)
+        rows = db.execute(
                 """
                 SELECT * FROM photos
                 WHERE active = 1 AND id != COALESCE(?, '')
                 """,
                 (current_id,),
-            ).fetchall()
-            if not rows and current_id:
-                row = db.execute(
-                    "SELECT * FROM photos WHERE active = 1 AND id = ?", (current_id,)
-                ).fetchone()
-                return self._stored(row) if row else None
-        return self._stored(random.SystemRandom().choice(rows)) if rows else None
+        ).fetchall()
+        if not rows and current_id:
+            row = db.execute("SELECT * FROM photos WHERE active = 1 AND id = ?", (current_id,)).fetchone()
+            return cls._stored(row) if row else None
+        return cls._stored(random.SystemRandom().choice(rows)) if rows else None
+
+    def browse_photo(self, cursor: str | None, mode: str) -> StoredPhoto | None:
+        with self._connect() as db:
+            rows = db.execute("""SELECT * FROM photos WHERE active = 1
+                                 ORDER BY COALESCE(created_at, discovered_at) DESC, id""").fetchall()
+        if not rows:
+            return None
+        index = next((i for i, row in enumerate(rows) if row["id"] == cursor), None)
+        if mode == "random" and len(rows) > 1:
+            return self._stored(random.SystemRandom().choice([row for row in rows if row["id"] != cursor]))
+        step = -1 if mode == "previous" else 1
+        return self._stored(rows[(index + step) % len(rows)] if index is not None else rows[0])
 
     def choose_random(self) -> StoredPhoto | None:
         current_id = self.get_state("current_photo_id")

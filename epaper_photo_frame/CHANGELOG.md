@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.4 - 2026-12-13
+
+- Show the last confirmed frame photo and the next planned photo side by side.
+- Automatically plan the next photo, persist it through restarts and retries,
+  and advance only after a physical display confirmation. Manual choices can
+  still override one refresh. Preview browsing and simulation do not alter the
+  real slideshow.
+
 ## 0.6.3 - 2026-12-12
 
 - Show physical frame contact, confirmed photo refreshes, and errors without

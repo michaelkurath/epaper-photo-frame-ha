@@ -13,6 +13,15 @@
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
+    .overview { margin-top: 16px; }
+    .slideshow h2 { margin: 0 0 12px; font-size: 1.2rem; }
+    .slideshow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .slideshow figure { margin: 0; min-width: 0; }
+    .slideshow figcaption { font-size: .9rem; font-weight: 650; margin-bottom: 7px; }
+    .slideshow-image { display: grid; place-items: center; aspect-ratio: 5 / 3; border-radius: 8px; background: #101820; overflow: hidden; }
+    .slideshow-image img { width: 100%; height: 100%; min-height: 0; object-fit: contain; border-radius: 0; background: transparent; }
+    .slideshow-image .label { padding: 6px; text-align: center; }
+    .slideshow #photoQueueStatus { margin-bottom: 0; }
     .preview { margin-top: 16px; display: grid; grid-template-columns: minmax(220px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
     img { width: 100%; height: auto; background: white; border-radius: 10px; }
     button { border: 0; border-radius: 9px; padding: 12px 16px; font: inherit; font-weight: 650; background: #ffcc33; color: #172029; cursor: pointer; }
@@ -56,7 +65,22 @@
 <body>
 <main>
   <h1>ePaper Photo Frame</h1>
-  <section class="grid">
+  <section class="card slideshow" aria-labelledby="slideshowTitle">
+    <h2 id="slideshowTitle">Bildwechsel</h2>
+    <div class="slideshow-grid">
+      <figure>
+        <figcaption>Auf dem Rahmen</figcaption>
+        <div class="slideshow-image"><img id="slideCurrent" alt="Zuletzt vom Rahmen bestätigtes Foto" hidden><span class="label" id="slideCurrentMessage">Noch kein Bild bestätigt.</span></div>
+      </figure>
+      <figure>
+        <figcaption>Als Nächstes</figcaption>
+        <div class="slideshow-image"><img id="slideNext" alt="Foto für den nächsten Bildwechsel" hidden><span class="label" id="slideNextMessage">Wird geladen …</span></div>
+      </figure>
+    </div>
+    <p id="photoQueueStatus" class="label" role="status">Wird geladen …</p>
+    <p id="manualOverrideControls" hidden><button id="cancelQueuedPhoto" class="secondary compact">Zurück zu Automatisch</button></p>
+  </section>
+  <section class="grid overview">
     <div class="card"><div class="label">Album</div><div class="value" id="album">–</div></div>
     <div class="card"><div class="label">Fotos</div><div class="value" id="photos">–</div></div>
     <div class="card"><div class="label">Neue Fotos</div><div class="value" id="newPhotos">–</div></div>
@@ -65,6 +89,7 @@
   </section>
   <section class="preview">
     <div class="card">
+      <div class="label">Vorschau · Foto auswählen</div>
       <div class="focus-wrap"><img id="preview" alt="Sechsfarben-Vorschau"><span id="focusMarker"></span></div>
       <p class="label">Für einen manuellen Fokuspunkt direkt ins Bild klicken.</p>
       <button id="clearFocus" class="secondary compact">Automatischen Fokus verwenden</button>
@@ -115,9 +140,7 @@
       <p><button id="apply">Anzeige übernehmen</button></p>
       <div class="controls">
         <button id="queuePhoto" class="secondary" disabled>Dieses Foto als Nächstes anzeigen</button>
-        <button id="cancelQueuedPhoto" class="secondary" hidden>Vormerkung aufheben</button>
       </div>
-      <p id="photoQueueStatus" class="label" role="status">Vormerkung wird geladen …</p>
       <p><button id="sync">Album jetzt synchronisieren</button></p>
       <p id="message">Status wird geladen …</p>
       <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
@@ -286,21 +309,45 @@
     } else { marker.style.display = 'none'; }
     byId('message').textContent = data.last_error || 'Bereit';
     byId('message').className = data.last_error ? 'error' : '';
-    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue()]);
+    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
   }
-  let previewPhotoId = null, previewRequest = 0, previewObjectURL = null;
+  let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
   let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0;
+  function showSlideshowPhoto(slot, photoId, refreshImage) {
+    const capitalizedSlot = slot === 'current' ? 'Current' : 'Next';
+    const img = byId('slide' + capitalizedSlot);
+    const message = byId('slide' + capitalizedSlot + 'Message');
+    if (!photoId) {
+      img.hidden = true;
+      img.removeAttribute('src');
+      delete img.dataset.photo;
+      message.textContent = slot === 'current' ? 'Noch kein Bild bestätigt.' : 'Kein Foto verfügbar.';
+      message.hidden = false;
+      return;
+    }
+    if (img.dataset.photo === photoId && !refreshImage) return;
+    img.dataset.photo = photoId;
+    img.hidden = true;
+    message.textContent = 'Wird geladen …';
+    message.hidden = false;
+    img.onload = () => { img.hidden = false; message.hidden = true; };
+    img.onerror = () => {
+      delete img.dataset.photo;
+      img.hidden = true;
+      message.textContent = 'Vorschau nicht verfügbar.';
+      message.hidden = false;
+    };
+    img.src = api(`api/slideshow/${slot}.png?photo_id=${encodeURIComponent(photoId)}&v=${queueRequest}`);
+  }
   function showPhotoQueue() {
-    byId('queuePhoto').disabled = !queueLoaded || queueBusy || !previewPhotoId || previewPhotoId === pendingPhotoId;
-    byId('cancelQueuedPhoto').hidden = !pendingPhotoId;
+    byId('queuePhoto').disabled = !queueLoaded || queueBusy || previewNavigating || !previewPhotoId || previewPhotoId === pendingPhotoId;
+    byId('manualOverrideControls').hidden = !pendingPhotoId;
     byId('cancelQueuedPhoto').disabled = queueBusy;
     if (!queueLoaded) return;
     byId('photoQueueStatus').classList.remove('error');
     byId('photoQueueStatus').textContent = !pendingPhotoId
-      ? 'Kein Foto vorgemerkt.'
-      : pendingPhotoId === previewPhotoId
-        ? 'Dieses Foto ist für den nächsten Aufwachzyklus mit Bildwechsel vorgemerkt.'
-        : 'Ein anderes Foto ist für den nächsten Bildwechsel vorgemerkt.';
+      ? 'Automatisch ausgewählt · Beim nächsten geplanten Wechsel.'
+      : 'Manuell vorgemerkt · Automatik läuft danach weiter.';
   }
   function showPhotoQueueError() {
     byId('photoQueueStatus').textContent = 'Vormerkung konnte nicht geladen oder geändert werden.';
@@ -335,15 +382,17 @@
       byId('message').classList.add('error');
     }
   }
-  async function refreshPhotoQueue() {
+  async function refreshPhotoQueue(refreshImage = false) {
     if (queueBusy || document.hidden) return;
     const generation = ++queueRequest;
     try {
-      const response = await fetch(api('api/photo-queue'), {cache: 'no-store'});
+      const response = await fetch(api('api/slideshow'), {cache: 'no-store'});
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (generation !== queueRequest) return;
-      pendingPhotoId = data.photo_id;
+      pendingPhotoId = data.next_mode === 'manual' ? data.next_photo_id : null;
+      showSlideshowPhoto('current', data.current_photo_id, refreshImage);
+      showSlideshowPhoto('next', data.next_photo_id, refreshImage);
       queueLoaded = true;
       showPhotoQueue();
     } catch (_) {
@@ -372,6 +421,7 @@
       queueBusy = false;
       showPhotoQueue();
       if (failed) showPhotoQueueError();
+      else await refreshPhotoQueue();
     }
   }
   byId('queuePhoto').addEventListener('click', () => {
@@ -379,7 +429,7 @@
   });
   byId('cancelQueuedPhoto').addEventListener('click', () => updatePhotoQueue('DELETE'));
   setInterval(refreshPhotoQueue, 30000);
-  document.addEventListener('visibilitychange', refreshPhotoQueue);
+  document.addEventListener('visibilitychange', () => refreshPhotoQueue());
   byId('sync').addEventListener('click', async () => {
     const button = byId('sync'); button.disabled = true;
     byId('message').textContent = 'Synchronisierung läuft …';
@@ -392,6 +442,8 @@
     } finally { button.disabled = false; }
   });
   document.querySelectorAll('.frame').forEach(button => button.addEventListener('click', async () => {
+    previewNavigating = true;
+    showPhotoQueue();
     document.querySelectorAll('.frame').forEach(item => item.disabled = true);
     byId('message').textContent = 'Foto wird vorbereitet …';
     try {
@@ -400,7 +452,11 @@
       await refresh();
     } catch (error) {
       byId('message').textContent = error.message; byId('message').className = 'error';
-    } finally { document.querySelectorAll('.frame').forEach(item => item.disabled = false); }
+    } finally {
+      previewNavigating = false;
+      showPhotoQueue();
+      document.querySelectorAll('.frame').forEach(item => item.disabled = false);
+    }
   }));
   byId('apply').addEventListener('click', async () => {
     const button = byId('apply'); button.disabled = true;

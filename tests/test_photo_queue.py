@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlencode, urlsplit
 
 from frame_app.config import Settings
 from frame_app.main import app, lifespan
@@ -29,9 +31,10 @@ async def request(method, path, *, payload=None, device=False, simulator=False):
         headers.append((b"authorization", f"Bearer {TOKEN}".encode()))
     if simulator:
         headers.append((b"x-frame-simulator", b"1"))
+    address = urlsplit(path)
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
-        "method": method, "scheme": "http", "path": path, "query_string": b"",
+        "method": method, "scheme": "http", "path": address.path, "query_string": address.query.encode(),
         "headers": headers, "server": ("testserver", 80),
     }
     events = []
@@ -103,6 +106,15 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(code, 200)
 
+    async def slideshow(self):
+        code, _, state = await request("GET", "/api/slideshow")
+        self.assertEqual(code, 200)
+        return state
+
+    async def slide_image(self, slot, photo_id):
+        query = urlencode({"photo_id": photo_id})
+        return await request("GET", f"/api/slideshow/{slot}.png?{query}")
+
     async def test_hardware_get_and_post_hold_queue_through_restart_until_display_ack(self):
         async with lifespan(app):
             await self.queue("blue")
@@ -167,3 +179,109 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
                     404,
                 )
             await self.check_queue("blue")
+
+    async def test_automatic_plan_matches_device_refresh_and_waits_for_confirmation(self):
+        async with lifespan(app):
+            first_state = await self.slideshow()
+            first = first_state["next_photo_id"]
+            self.assertEqual(first_state, {
+                "current_photo_id": None, "next_photo_id": first, "next_mode": "automatic",
+            })
+            code, _, png = await self.slide_image("next", first)
+            self.assertEqual((code, png), (200, b"fixture-png"))
+            self.assertEqual((await self.slide_image("current", first))[0], 404)
+            code, hs, raw = await request("GET", "/api/device/current.raw", device=True)
+            self.assertEqual((code, raw), (200, first.encode()))
+            delivery = hs[b"x-frame-id"].decode()
+            self.assertTrue(delivery.startswith("auto-"))
+            await self.report(delivery, status="error")
+            self.assertEqual(await self.slideshow(), first_state)
+            self.assertEqual(self.catalogue.get_photo(first).shown_count, 0)
+
+        async with lifespan(app):
+            self.assertEqual(await self.slideshow(), first_state)
+            _, retry, _ = await request("POST", "/api/device/next.raw", device=True)
+            self.assertEqual(retry[b"x-frame-id"].decode(), delivery)
+            await self.report(delivery)
+            await self.report(delivery, status="sleeping")
+            next_state = await self.slideshow()
+            following = next_state["next_photo_id"]
+            self.assertEqual(next_state["current_photo_id"], first)
+            self.assertNotEqual(following, first)
+            self.assertEqual((await self.slide_image("current", first))[0], 200)
+            self.assertEqual((await self.slide_image("next", first))[0], 404)
+            _, hs, raw = await request("GET", "/api/device/current.raw", device=True)
+            self.assertEqual((hs[b"x-frame-id"], raw), (first.encode(), first.encode()))
+            _, next_headers, raw = await request("POST", "/api/device/next.raw", device=True)
+            self.assertEqual(raw, following.encode())
+            self.assertEqual(await self.slideshow(), next_state)
+            await self.report(next_headers[b"x-frame-id"].decode())
+            await self.report(delivery)  # Duplicate acknowledgements cannot roll back Now.
+            self.assertEqual((await self.slideshow())["current_photo_id"], following)
+            self.assertEqual(self.catalogue.get_photo(first).shown_count, 1)
+
+    async def test_browsing_and_simulation_do_not_change_real_plan_or_history(self):
+        async with lifespan(app):
+            before = await self.slideshow()
+            for mode in ("next", "random", "previous"):
+                self.assertEqual((await request("POST", f"/api/frame/{mode}"))[0], 200)
+                self.assertEqual((await request("GET", "/api/preview.png"))[0], 200)
+            real_delivery = (await request("POST", "/api/device/next.raw", device=True))[1][b"x-frame-id"].decode()
+            _, hs, _ = await request("POST", "/api/device/next.raw", device=True, simulator=True)
+            self.assertFalse(hs[b"x-frame-id"].startswith(b"auto-"))
+            await self.report(real_delivery, device_id="browser-simulator")
+            self.assertEqual((await request("POST", "/api/device/report", device=True, simulator=True,
+                payload={"device_id": "simulated-frame", "status": "displayed", "frame_id": real_delivery}))[0], 200)
+            self.assertEqual(await self.slideshow(), before)
+            self.assertEqual(self.catalogue.status()["new_photo_count"], 2)
+            self.assertEqual((await request("GET", "/api/frame-status"))[2]["devices"], [])
+
+    async def test_manual_override_preserves_automatic_plan_and_skips_removed_candidates(self):
+        extra = AlbumSnapshot("fixture", "Fixture", (*ALBUM.photos, SourcePhoto(
+            "green", "https://lh3.googleusercontent.com/green"
+        )))
+        self.catalogue.sync(extra)
+        async with lifespan(app):
+            auto = (await self.slideshow())["next_photo_id"]
+            manual = next(photo.id for photo in extra.photos if photo.id != auto)
+            await self.queue(manual)
+            state = await self.slideshow()
+            self.assertEqual((state["next_mode"], state["next_photo_id"]), ("manual", manual))
+            _, mh, _ = await request("GET", "/api/device/current.raw", device=True)
+            await request("DELETE", "/api/photo-queue")
+            self.assertEqual((await self.slideshow())["next_photo_id"], auto)
+            await self.report(mh[b"x-frame-id"].decode())  # A canceled download can still finish on the frame.
+            self.assertEqual((await self.slideshow())["current_photo_id"], manual)
+            self.assertEqual((await self.slideshow())["next_photo_id"], auto)
+            self.catalogue.sync(AlbumSnapshot("fixture", "Fixture", tuple(
+                photo for photo in extra.photos if photo.id != auto
+            )))
+            result = await self.slideshow()
+            self.assertNotIn(result["next_photo_id"], (auto, manual, None))
+            self.assertEqual(result["next_mode"], "automatic")
+
+    async def test_no_album_and_single_photo(self):
+        self.catalogue.sync(AlbumSnapshot("empty", "Empty", ()))
+        async with lifespan(app):
+            self.assertIsNone((await self.slideshow())["next_photo_id"])
+            self.assertEqual((await request("POST", "/api/device/next.raw", device=True))[0], 404)
+            self.catalogue.sync(AlbumSnapshot("single", "Single", ALBUM.photos[:1]))
+            _, hs, _ = await request("POST", "/api/device/next.raw", device=True)
+            await self.report(hs[b"x-frame-id"].decode())
+            self.assertEqual(await self.slideshow(), {
+                "current_photo_id": "red", "next_photo_id": "red", "next_mode": "automatic",
+            })
+
+    async def test_upgrade_recovers_known_report_but_not_a_legacy_preview_or_simulator(self):
+        self.catalogue.set_state("current_photo_id", "blue")  # A legacy preview, not display proof.
+        with sqlite3.connect(self.catalogue.path) as db:
+            db.execute("INSERT INTO devices(id,status,frame_id,last_seen_at) VALUES ('browser-simulator','displayed','blue',100)")
+            db.execute("INSERT INTO devices(id,status,frame_id,last_seen_at) VALUES ('ee04','sleeping','blue',99)")
+        async with lifespan(app):
+            self.assertIsNone((await self.slideshow())["current_photo_id"])
+        with sqlite3.connect(self.catalogue.path) as db:
+            db.execute("UPDATE devices SET status='displayed',frame_id='red' WHERE id='ee04'")
+        async with lifespan(app):
+            self.assertEqual(await self.slideshow(), {
+                "current_photo_id": "red", "next_photo_id": "blue", "next_mode": "automatic",
+            })
