@@ -12,6 +12,7 @@
 
 #include "firmware_core.h"
 #include "battery_voltage.h"
+#include "low_battery_badge.h"
 #include "next_button.h"
 
 #if !defined(PHOTO_FRAME_DISPLAY_MODEL) || !defined(PHOTO_FRAME_DEVICE_PREFIX) || \
@@ -30,13 +31,19 @@
 #define ENABLE_BATTERY_TELEMETRY false
 #endif
 
+#ifndef LOW_BATTERY_BADGE_MV
+#define LOW_BATTERY_BADGE_MV 0
+#endif
+
 #ifndef ENABLE_NEXT_BUTTON
 #define ENABLE_NEXT_BUTTON true
 #endif
 
 namespace {
 
-constexpr char kFirmwareVersion[] = "0.2.3-ha";
+constexpr char kFirmwareVersion[] = "0.2.4-ha";
+static_assert(photo_frame::validBatteryWarningThreshold(LOW_BATTERY_BADGE_MV),
+              "LOW_BATTERY_BADGE_MV must be zero (off) or within the valid BAT reading range (2500–4350 mV)");
 constexpr std::uint32_t kWifiTimeoutMs = 30000;
 constexpr std::uint32_t kHttpTimeoutMs = 45000;
 constexpr std::uint32_t kErrorRetrySeconds = 15 * 60;
@@ -254,7 +261,8 @@ std::uint16_t paletteColour(std::uint8_t index) {
   return colours[index];
 }
 
-FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
+FrameResult downloadFrame(const DeviceConfig& config, bool advance,
+                          bool showLowBatteryBadge) {
   FrameResult result;
   HTTPClient http;
   http.setConnectTimeout(kHttpTimeoutMs);
@@ -348,6 +356,11 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
     return result;
   }
 
+  if (showLowBatteryBadge) {
+    photo_frame::drawLowBatteryBadge(epaper, config.width, config.height,
+                                     TFT_BLACK, TFT_WHITE);
+  }
+
   Serial.printf("Validated %u bytes; refreshing display\n",
                 static_cast<unsigned>(received));
   const auto refresh = epaper.refresh();
@@ -362,7 +375,7 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance) {
 }
 
 std::uint16_t readBatteryVoltage() {
-#if ENABLE_BATTERY_TELEMETRY
+#if ENABLE_BATTERY_TELEMETRY || LOW_BATTERY_BADGE_MV > 0
   // EE04 v1.2: GPIO6 powers the divider; GPIO1 reads its midpoint.
   // This is BAT rail voltage, not a battery-presence or charge-state check.
   constexpr std::uint8_t kBatteryAdc = 1;
@@ -494,7 +507,7 @@ void runCycle(photo_frame::FrameTrigger trigger) {
     Serial.println("KEY1: requesting next photo");
   }
   const auto batteryMv = readBatteryVoltage();
-#if ENABLE_BATTERY_TELEMETRY
+#if ENABLE_BATTERY_TELEMETRY || LOW_BATTERY_BADGE_MV > 0
   if (batteryMv != 0) {
     Serial.printf("BAT input: %u mV\n", static_cast<unsigned>(batteryMv));
   } else {
@@ -514,7 +527,8 @@ void runCycle(photo_frame::FrameTrigger trigger) {
     return;
   }
   setLocalClock(config.serverTime);
-  reportStatus("awake", "", "", millis() - started, batteryMv);
+  reportStatus("awake", "", "", millis() - started,
+               ENABLE_BATTERY_TELEMETRY ? batteryMv : 0);
 
   std::uint32_t sleepSeconds = config.frameIntervalSeconds;
   if (isNightNow(config, sleepSeconds)) {
@@ -529,7 +543,9 @@ void runCycle(photo_frame::FrameTrigger trigger) {
   }
 
   const bool advance = photo_frame::shouldAdvance(trigger, gHasDisplayedFrame);
-  const FrameResult frame = downloadFrame(config, advance);
+  const bool showLowBatteryBadge = photo_frame::shouldShowLowBatteryBadge(
+      batteryMv, LOW_BATTERY_BADGE_MV);
+  const FrameResult frame = downloadFrame(config, advance, showLowBatteryBadge);
   if (!frame.ok) {
     epaper.end();
     failCycle(frame.detail, started);

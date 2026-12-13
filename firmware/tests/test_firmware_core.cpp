@@ -1,10 +1,50 @@
 #include <cassert>
 #include <cstdint>
 #include <iostream>
+#include <string>
 
 #include "../ee02_photo_frame/firmware_core.h"
 #include "../ee04_photo_frame/battery_voltage.h"
+#include "../ee04_photo_frame/low_battery_badge.h"
 #include "../ee04_photo_frame/next_button.h"
+
+namespace {
+
+struct BadgeCanvas {
+  int width;
+  int height;
+  int rectangles = 0;
+  std::string label;
+
+  void checkBounds(int x, int y, int w, int h) const {
+    using namespace photo_frame;
+    const int left = width - kBatteryBadgeMargin - kBatteryBadgeWidth;
+    assert(x >= left && x + w <= width - kBatteryBadgeMargin);
+    assert(y >= kBatteryBadgeMargin &&
+           y + h <= kBatteryBadgeMargin + kBatteryBadgeHeight);
+    assert(x >= 0 && y >= 0 && x + w <= width && y + h <= height);
+  }
+
+  void fillRect(int x, int y, int w, int h, std::uint16_t colour) {
+    checkBounds(x, y, w, h);
+    assert(colour == 0 || colour == 0xffff);
+    if (rectangles == 0) {
+      assert(w == photo_frame::kBatteryBadgeWidth);
+      assert(h == photo_frame::kBatteryBadgeHeight);
+      assert(colour == 0);
+    }
+    ++rectangles;
+  }
+
+  void drawChar(int x, int y, char c, std::uint16_t ink,
+                std::uint16_t background, std::uint8_t scale) {
+    checkBounds(x, y, 6 * scale, 8 * scale);
+    assert(ink == 0 && ink == background && scale == 2);
+    label += c;
+  }
+};
+
+}  // namespace
 
 int main() {
   using namespace photo_frame;
@@ -45,6 +85,30 @@ int main() {
   assert(batteryMillivolts(boundary) == 4350);
   boundary.fill(2176);
   assert(batteryMillivolts(boundary) == 0);
+
+  // Use a synthetic threshold to cover the boundary, not a pack setting.
+  static_assert(validBatteryWarningThreshold(0));
+  static_assert(validBatteryWarningThreshold(3800));
+  static_assert(!validBatteryWarningThreshold(-1));
+  static_assert(!validBatteryWarningThreshold(2499));
+  static_assert(!validBatteryWarningThreshold(4351));
+  static_assert(!shouldShowLowBatteryBadge(3750, 0));
+  static_assert(!shouldShowLowBatteryBadge(0, 3800));
+  static_assert(!shouldShowLowBatteryBadge(2499, 3800));
+  static_assert(!shouldShowLowBatteryBadge(3750, 4351));
+  static_assert(shouldShowLowBatteryBadge(3750, 3800));
+  static_assert(shouldShowLowBatteryBadge(3800, 3800));
+  static_assert(!shouldShowLowBatteryBadge(3801, 3800));
+
+  for (auto canvas : {BadgeCanvas{800, 480, 0, {}},
+                      BadgeCanvas{480, 800, 0, {}}}) {
+    drawLowBatteryBadge(canvas, canvas.width, canvas.height, 0, 0xffff);
+    assert(canvas.rectangles == 6);
+    assert(canvas.label == "CHARGE SOON");
+  }
+  BadgeCanvas tooSmall{1, 1, 0, {}};
+  drawLowBatteryBadge(tooSmall, tooSmall.width, tooSmall.height, 0, 0xffff);
+  assert(tooSmall.rectangles == 0 && tooSmall.label.empty());
 
   static_assert(!shouldAdvance(FrameTrigger::reset, false));
   static_assert(!shouldAdvance(FrameTrigger::reset, true));
