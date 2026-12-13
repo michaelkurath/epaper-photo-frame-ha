@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.3 - 2026-12-12
+
+- Show physical frame contact, confirmed photo refreshes, and errors without
+  including simulator activity.
+- Queue the previewed photo for the next eligible hardware refresh; retain it
+  across retries and app restarts until the physical frame confirms display.
+
 ## 0.6.2 - 2026-12-12
 
 - Add dashboard controls for the photo interval and night pause, with

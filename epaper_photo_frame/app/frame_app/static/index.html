@@ -23,7 +23,12 @@
     label { display: grid; gap: 6px; color: #a8bac6; font-size: .8rem; }
     select { width: 100%; min-width: 0; border: 1px solid #526675; border-radius: 8px; padding: 10px; font: inherit; background: #101820; color: #f6f4ee; }
     input { width: 100%; box-sizing: border-box; border: 1px solid #526675; border-radius: 8px; padding: 11px; font: inherit; background: #101820; color: #f6f4ee; }
-    .schedule, .advanced { margin-top: 18px; }
+    .schedule, .advanced, .frame-status { margin-top: 18px; }
+    .frame-status h2 { margin: 0 0 8px; font-size: 1.2rem; }
+    .frame-status h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    .frame-status-device { border-top: 1px solid #526675; margin-top: 12px; padding-top: 12px; }
+    .frame-status-device .value { font-size: .95rem; }
+    .frame-status-alert { margin-bottom: 0; overflow-wrap: anywhere; }
     .schedule h2 { margin: 0; font-size: 1.2rem; }
     fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
     .schedule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
@@ -108,11 +113,33 @@
         </label>
       </div>
       <p><button id="apply">Anzeige übernehmen</button></p>
+      <div class="controls">
+        <button id="queuePhoto" class="secondary" disabled>Dieses Foto als Nächstes anzeigen</button>
+        <button id="cancelQueuedPhoto" class="secondary" hidden>Vormerkung aufheben</button>
+      </div>
+      <p id="photoQueueStatus" class="label" role="status">Vormerkung wird geladen …</p>
       <p><button id="sync">Album jetzt synchronisieren</button></p>
       <p id="message">Status wird geladen …</p>
       <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
     </div>
   </section>
+  <section class="card frame-status" aria-labelledby="frameStatusTitle">
+    <h2 id="frameStatusTitle">Fotorahmen</h2>
+    <p class="label" id="frameStatusMessage" role="status">Rahmenstatus wird geladen …</p>
+    <div id="frameStatusList"></div>
+  </section>
+  <template id="frameStatusTemplate">
+    <article class="frame-status-device">
+      <h3 data-field="device"></h3>
+      <div class="grid device-grid">
+        <div><div class="label">Letzte Meldung</div><div class="value" data-field="state"></div></div>
+        <div><div class="label">Letzter Kontakt</div><div class="value" data-field="contact"></div></div>
+        <div><div class="label">Letzte Bildaktualisierung</div><div class="value" data-field="display"></div></div>
+        <div data-field="wake-card" hidden><div class="label">Nächstes Aufwachen (ca.)</div><div class="value" data-field="wake"></div></div>
+      </div>
+      <p class="label frame-status-alert error" data-field="error" hidden></p>
+    </article>
+  </template>
   <section class="card schedule" aria-labelledby="scheduleTitle">
     <h2 id="scheduleTitle">Zeitplan</h2>
     <p class="label" id="scheduleHelp">Der Rahmen übernimmt Änderungen beim nächsten Aufwachen. Gleiche Uhrzeiten schalten die Nachtpause aus.</p>
@@ -190,6 +217,54 @@
     }
     return `${fallback} (HTTP ${response.status})`;
   }
+  let readingFrameStatus = false;
+  function reportLabel(device, serverTime) {
+    if (device.status === 'sleeping') {
+      if (device.estimated_wake_at && serverTime > device.estimated_wake_at + 15 * 60)
+        return 'Überfällig (Aufwachen geschätzt)';
+      return device.detail === 'night window' ? 'Nachtpause' : 'Schlafmodus';
+    }
+    return ({awake: 'Aufgewacht', displayed: 'Bild angezeigt', error: 'Fehler'})[device.status] || 'Unbekannt';
+  }
+  async function refreshFrameStatus() {
+    if (readingFrameStatus || document.hidden) return;
+    readingFrameStatus = true;
+    const message = byId('frameStatusMessage');
+    try {
+      const response = await fetch(api('api/frame-status'), {cache: 'no-store'});
+      if (!response.ok) throw new Error('Rahmenstatus nicht verfügbar.');
+      const data = await response.json();
+      const rows = document.createDocumentFragment();
+      for (const device of data.devices) {
+        const article = byId('frameStatusTemplate').content.cloneNode(true);
+        const field = name => article.querySelector('[data-field="' + name + '"]');
+        field('device').textContent = device.device_id;
+        field('state').textContent = reportLabel(device, data.server_time);
+        field('contact').textContent = asDate(device.last_seen_at);
+        field('display').textContent = device.last_displayed_at
+          ? asDate(device.last_displayed_at) : 'Noch nicht bestätigt';
+        if (device.estimated_wake_at) {
+          field('wake-card').hidden = false;
+          field('wake').textContent = asDate(device.estimated_wake_at);
+        }
+        if (device.last_error_at) {
+          field('error').hidden = false;
+          field('error').textContent = 'Letzter Fehler: ' + (device.last_error_detail || 'keine Details')
+            + ' (' + asDate(device.last_error_at) + ')';
+        }
+        rows.append(article);
+      }
+      byId('frameStatusList').replaceChildren(rows);
+      const summary = data.devices.length
+        ? 'Vom Rahmen gemeldet, nicht vom Simulator. Die Aufwachzeit ist eine Schätzung.'
+        : 'Noch keine Meldung von einem Fotorahmen.';
+      if (message.textContent !== summary) message.textContent = summary;
+      message.classList.remove('error');
+    } catch (_) {
+      message.textContent = 'Rahmenstatus gerade nicht verfügbar. Angezeigte Werte sind nicht aktuell.';
+      message.classList.add('error');
+    } finally { readingFrameStatus = false; }
+  }
   async function refresh() {
     const response = await fetch(api('api/status'));
     if (!response.ok) throw new Error('Status nicht verfügbar');
@@ -211,8 +286,100 @@
     } else { marker.style.display = 'none'; }
     byId('message').textContent = data.last_error || 'Bereit';
     byId('message').className = data.last_error ? 'error' : '';
-    if (data.photo_count) byId('preview').src = api('api/preview.png') + '?t=' + Date.now();
+    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue()]);
   }
+  let previewPhotoId = null, previewRequest = 0, previewObjectURL = null;
+  let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0;
+  function showPhotoQueue() {
+    byId('queuePhoto').disabled = !queueLoaded || queueBusy || !previewPhotoId || previewPhotoId === pendingPhotoId;
+    byId('cancelQueuedPhoto').hidden = !pendingPhotoId;
+    byId('cancelQueuedPhoto').disabled = queueBusy;
+    if (!queueLoaded) return;
+    byId('photoQueueStatus').classList.remove('error');
+    byId('photoQueueStatus').textContent = !pendingPhotoId
+      ? 'Kein Foto vorgemerkt.'
+      : pendingPhotoId === previewPhotoId
+        ? 'Dieses Foto ist für den nächsten Aufwachzyklus mit Bildwechsel vorgemerkt.'
+        : 'Ein anderes Foto ist für den nächsten Bildwechsel vorgemerkt.';
+  }
+  function showPhotoQueueError() {
+    byId('photoQueueStatus').textContent = 'Vormerkung konnte nicht geladen oder geändert werden.';
+    byId('photoQueueStatus').classList.add('error');
+  }
+  async function refreshPreview(hasPhoto) {
+    const generation = ++previewRequest;
+    previewPhotoId = null;
+    showPhotoQueue();
+    const preview = byId('preview');
+    if (!hasPhoto) {
+      preview.removeAttribute('src');
+      if (previewObjectURL) URL.revokeObjectURL(previewObjectURL);
+      previewObjectURL = null;
+      return;
+    }
+    try {
+      const response = await fetch(api('api/preview.png'), {cache: 'no-store'});
+      if (!response.ok) throw new Error('Vorschau nicht verfügbar');
+      const blob = await response.blob();
+      if (generation !== previewRequest) return;
+      if (previewObjectURL) URL.revokeObjectURL(previewObjectURL);
+      previewObjectURL = URL.createObjectURL(blob);
+      preview.src = previewObjectURL;
+      await preview.decode();
+      if (generation !== previewRequest) return;
+      previewPhotoId = response.headers.get('X-Frame-Id');
+      showPhotoQueue();
+    } catch (_) {
+      if (generation !== previewRequest) return;
+      byId('message').textContent = 'Vorschau nicht verfügbar';
+      byId('message').classList.add('error');
+    }
+  }
+  async function refreshPhotoQueue() {
+    if (queueBusy || document.hidden) return;
+    const generation = ++queueRequest;
+    try {
+      const response = await fetch(api('api/photo-queue'), {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (generation !== queueRequest) return;
+      pendingPhotoId = data.photo_id;
+      queueLoaded = true;
+      showPhotoQueue();
+    } catch (_) {
+      if (generation === queueRequest) showPhotoQueueError();
+    }
+  }
+  async function updatePhotoQueue(method, photoId) {
+    if (queueBusy) return;
+    ++queueRequest;
+    queueBusy = true;
+    showPhotoQueue();
+    let failed = false;
+    try {
+      const options = {method, cache: 'no-store'};
+      if (photoId) {
+        options.headers = {'Content-Type': 'application/json'};
+        options.body = JSON.stringify({photo_id: photoId});
+      }
+      const response = await fetch(api('api/photo-queue'), options);
+      if (!response.ok) throw new Error();
+      pendingPhotoId = (await response.json()).photo_id;
+      queueLoaded = true;
+    } catch (_) {
+      failed = true;
+    } finally {
+      queueBusy = false;
+      showPhotoQueue();
+      if (failed) showPhotoQueueError();
+    }
+  }
+  byId('queuePhoto').addEventListener('click', () => {
+    if (previewPhotoId) updatePhotoQueue('PUT', previewPhotoId);
+  });
+  byId('cancelQueuedPhoto').addEventListener('click', () => updatePhotoQueue('DELETE'));
+  setInterval(refreshPhotoQueue, 30000);
+  document.addEventListener('visibilitychange', refreshPhotoQueue);
   byId('sync').addEventListener('click', async () => {
     const button = byId('sync'); button.disabled = true;
     byId('message').textContent = 'Synchronisierung läuft …';
@@ -332,6 +499,7 @@
   };
   const deviceHeaders = (json = false) => ({
     Authorization: 'Bearer ' + byId('deviceToken').value.trim(),
+    'X-Frame-Simulator': '1',
     ...(json ? {'Content-Type': 'application/json'} : {})
   });
   const requireToken = () => {
@@ -497,6 +665,9 @@
     if (!byId('advanced').open && simulator.running) stopSimulator();
   });
   scheduleRequest('GET');
+  refreshFrameStatus();
+  setInterval(refreshFrameStatus, 30000);
+  document.addEventListener('visibilitychange', refreshFrameStatus);
   refresh().catch(error => { byId('message').textContent = error.message; byId('message').className = 'error'; });
 </script>
 </body>

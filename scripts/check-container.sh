@@ -27,11 +27,13 @@ for _ in $(seq 1 45); do
   if curl --fail --silent --show-error \
     "http://127.0.0.1:${host_port}/health" \
     | grep --quiet '"status":"ok"'; then
-    # Settings must stay behind authenticated Home Assistant Ingress.
-    for method in GET PUT DELETE; do
-      result="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-        --request "${method}" "http://127.0.0.1:${host_port}/api/schedule")"
-      test "${result}" = 404
+    # Dashboard routes must stay behind authenticated Home Assistant Ingress.
+    for route in schedule frame-status photo-queue; do
+      for method in GET PUT DELETE; do
+        result="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+          --request "${method}" "http://127.0.0.1:${host_port}/api/${route}")"
+        test "${result}" = 404
+      done
     done
     curl --fail --silent --show-error \
       --header 'Authorization: Bearer 0123456789abcdef' \

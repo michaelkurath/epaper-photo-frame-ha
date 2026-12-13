@@ -89,6 +89,27 @@ restarts. Choose **App-Konfiguration verwenden** to remove the dashboard
 override and return to the app's configuration. Other app settings, including
 the album, device token and display profile, are not changed.
 
+## Physical frame status
+
+**Fotorahmen** shows the last report and contact, the last confirmed display
+refresh, and any error reported since that refresh. Browser-simulator reports
+are excluded. A scheduled-sleep report can show an estimated next wake; the app
+marks the estimate as overdue after 15 minutes without newer telemetry. It
+does not claim that the frame is offline. Night-pause reports do not provide
+a wake estimate. For existing devices, a refresh time becomes known once the
+frame sends a successful display report.
+
+## Show a photo next
+
+Use **Dieses Foto als Nächstes anzeigen** below the preview to queue that photo.
+The next eligible wake fetches it instead of the normal rotation. This does
+not wake the frame early or override its night pause. The queue holds one
+photo, survives an app restart, and stays pending until a physical frame reports
+that it displayed it. A different choice replaces the pending photo; use
+**Vormerkung aufheben** to cancel a photo that hasn't been downloaded. If the
+photo is removed from the album, its queue entry is removed on the next sync.
+The controller simulator does not consume the queue.
+
 ## Controller simulator
 
 Expand **Erweitert: Display-Controller-Simulator** in the dashboard to use the

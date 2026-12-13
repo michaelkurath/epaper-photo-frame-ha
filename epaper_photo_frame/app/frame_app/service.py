@@ -219,6 +219,19 @@ class FrameService:
             png, raw = await self._ensure_render(photo)
             return photo, png, raw
 
+    async def queued_frame(self) -> tuple[str, Path] | None:
+        async with self._frame_lock:
+            pending = self.catalogue.queued_photo()
+            if pending is None:
+                return None
+            photo = self.catalogue.get_photo(pending["photo_id"])
+            if photo is None:
+                return None
+            _, raw = await self._ensure_render(photo)
+            if self.catalogue.queued_photo() != pending:
+                return None
+            return pending["delivery_id"], raw
+
     def status(self) -> dict[str, object]:
         status = self.catalogue.status()
         status.update(
@@ -266,6 +279,7 @@ class FrameService:
                 int(report["cycle_ms"]) if report.get("cycle_ms") is not None else None
             ),
             detail=str(report["detail"]) if report.get("detail") is not None else None,
+            wake_interval_seconds=self.settings.frame_interval_hours * 3600,
         )
 
     async def background_sync(self) -> None:
