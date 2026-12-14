@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
-from frame_app.image_pipeline import ImagePipeline
+from frame_app.image_pipeline import ImagePipeline, MIN_CROP_SCALE
 from frame_app.service import FrameService, AlbumLinkValidationError
 from frame_app.sources.google_photos import GooglePhotosError, GooglePhotosPublicAlbum
 from frame_app.storage import Catalogue
@@ -77,6 +77,7 @@ class QueuedPhotoOptions(BaseModel):
 class FocusOptions(BaseModel):
     x: float
     y: float
+    crop_scale: float | None = Field(default=None, ge=MIN_CROP_SCALE, le=1)
     photo_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
@@ -180,7 +181,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.9",
+    version="0.6.10",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -330,9 +331,26 @@ async def preview(current: FrameService = Depends(_service)) -> FileResponse:
     headers = {"X-Frame-Id": photo.id, "Cache-Control": "no-store"}
     if mapping := ImagePipeline.preview_mapping(png):
         headers["X-Frame-Map"] = mapping
-    if focus := current.catalogue.get_focus(photo.id):
-        headers["X-Frame-Focus"] = json.dumps(focus, separators=(",", ":"))
+    if framing := current.catalogue.get_framing(photo.id):
+        headers["X-Frame-Focus"] = json.dumps(framing[:2], separators=(",", ":"))
+        if framing[2] is not None:
+            headers["X-Frame-Crop-Scale"] = str(framing[2])
     return FileResponse(png, media_type="image/png", headers=headers)
+
+
+@app.get("/api/frame/crop-source.jpg")
+async def crop_reference(photo_id: str, current: FrameService = Depends(_service)) -> Response:
+    try:
+        jpg, (width, height) = await current.crop_reference(photo_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=500, detail="Crop source unavailable") from exc
+    return Response(jpg, media_type="image/jpeg", headers={
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Source-Size": f"{width},{height}",
+    })
 
 
 async def _select_preview(mode: str, current: FrameService) -> dict[str, str]:
@@ -383,7 +401,9 @@ async def set_frame_focus(
     options: FocusOptions, current: FrameService = Depends(_service)
 ) -> dict[str, object]:
     try:
-        focus = await current.set_focus(options.x, options.y, photo_id=options.photo_id)
+        focus = await current.set_focus(
+            options.x, options.y, photo_id=options.photo_id, crop_scale=options.crop_scale
+        )
     except (LookupError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"focus_point": focus}

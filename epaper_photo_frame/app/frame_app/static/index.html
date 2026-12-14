@@ -64,10 +64,21 @@
     #deviceCanvas { display: none; width: 100%; max-width: 420px; height: auto; margin-top: 14px; background: white; border-radius: 10px; image-rendering: pixelated; }
     #deviceLog { max-height: 190px; overflow-y: auto; margin-top: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .78rem; }
     #stopSimulator { background: #a64545; color: white; }
-    .focus-wrap { position: relative; }
     #preview { display: block; }
-    #preview[data-can-focus="true"] { cursor: crosshair; }
-    #focusMarker { display: none; position: absolute; width: 20px; height: 20px; border: 3px solid #ffcc33; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 2px #101820; pointer-events: none; }
+    #cropEditor { margin-top: 14px; display: grid; gap: 10px; }
+    #cropEditor[hidden], #cropStage[hidden] { display: none; }
+    #cropEditor .controls { margin-bottom: 0; }
+    #cropStage { width: fit-content; max-width: 100%; margin: 0 auto; position: relative; overflow: hidden;
+      border-radius: 8px; touch-action: none; cursor: crosshair; user-select: none; }
+    #cropSource { display: block; width: auto; height: auto; max-height: 48vh; max-width: 100%;
+      border-radius: 0; pointer-events: none; }
+    #cropBox { position: absolute; margin: 0; padding: 0; min-width: 0; min-height: 0; border-radius: 0;
+      border: 2px solid #ffcc33; background: transparent; box-shadow: 0 0 0 160vmax #0b1016a0;
+      cursor: grab; touch-action: none; }
+    #cropBox:active { cursor: grabbing; }
+    #cropBox:focus-visible { outline: 2px dashed white; outline-offset: -5px; }
+    #cropZoomLabel { display: grid; gap: 2px; }
+    #cropZoom { width: 100%; }
     .compact { padding: 8px 11px; font-size: .85rem; }
     #message { min-height: 1.5em; color: #a8bac6; }
     .error { color: #ff8b8b !important; }
@@ -104,9 +115,27 @@
       <section class="preview">
         <div class="card">
           <div class="label">Vorschau · Foto auswählen</div>
-          <div class="focus-wrap"><img id="preview" alt="Sechsfarben-Vorschau"><span id="focusMarker"></span></div>
-          <p class="label" id="focusHelp">Für einen manuellen Fokuspunkt direkt ins Foto tippen.</p>
-          <button id="clearFocus" class="secondary compact" disabled>Automatischer Fokus aktiv</button>
+          <img id="preview" alt="Sechsfarben-Vorschau">
+          <p class="label" id="focusHelp">Der automatische Ausschnitt ist aktiv.</p>
+          <div class="controls">
+            <button id="editCrop" type="button" class="secondary compact" aria-controls="cropEditor" aria-expanded="false" disabled>Ausschnitt wählen</button>
+            <button id="clearFocus" type="button" class="secondary compact" disabled>Zurück zu Automatik</button>
+          </div>
+          <section id="cropEditor" aria-label="Manueller Bildausschnitt" hidden>
+            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger oder Maus. Die Pfeiltasten verschieben ihn ebenfalls.</p>
+            <div id="cropStage" hidden>
+              <img id="cropSource" alt="Unbeschnittene Vorschau des ausgewählten Fotos" draggable="false">
+              <button id="cropBox" type="button" aria-label="Ausschnittrahmen verschieben" aria-describedby="cropHelp"></button>
+            </div>
+            <label id="cropZoomLabel" for="cropZoom">Rahmengrösse <output id="cropSize" for="cropZoom">100 %</output>
+              <input id="cropZoom" type="range" min="20" max="100" value="100" disabled>
+            </label>
+            <div class="controls">
+              <button id="saveCrop" type="button" disabled>Ausschnitt speichern</button>
+              <button id="cancelCrop" type="button" class="secondary">Abbrechen</button>
+            </div>
+            <p class="label" id="cropMessage" role="status"></p>
+          </section>
         </div>
         <div class="card">
           <div class="controls">
@@ -317,6 +346,7 @@
   const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
   function selectTab(selected) {
     if (selected.id !== 'tab-tests' && simulator.running) stopSimulator();
+    if (selected.id !== 'tab-photos' && cropEdit) closeCropEditor();
     for (const tab of tabs) {
       const active = tab === selected;
       tab.setAttribute('aria-selected', String(active));
@@ -476,7 +506,8 @@
     await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
   }
   let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
-  let previewMapping = null, previewFocus = null, previewFitMode = null, editingFocus = false;
+  let previewMapping = null, previewFocus = null, previewScale = null, previewFitMode = null, editingFocus = false;
+  let cropEdit = null, cropURL = null, cropDrag = null;
   let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0;
   function updateFitHelp() {
     const fit = byId('fitMode').value;
@@ -497,23 +528,153 @@
   }
   function showFocus() {
     const canFocus = Boolean(previewPhotoId && previewMapping && previewFitMode !== 'contain');
-    byId('preview').dataset.canFocus = String(canFocus);
-    const control = byId('clearFocus');
-    control.disabled = !canFocus || !previewFocus || editingFocus;
-    control.textContent = previewFocus ? 'Automatischen Fokus wiederherstellen' : 'Automatischer Fokus aktiv';
+    const edit = byId('editCrop');
+    edit.disabled = !canFocus || editingFocus || previewNavigating || Boolean(cropEdit);
+    edit.textContent = previewFocus ? 'Ausschnitt bearbeiten' : 'Ausschnitt wählen';
+    byId('clearFocus').disabled = !canFocus || !previewFocus || editingFocus || Boolean(cropEdit);
     byId('focusHelp').textContent = previewFitMode === 'contain'
-      ? 'Das ganze Foto bleibt sichtbar. Der Fokus wirkt nur beim Zuschneiden.'
-      : 'Für einen manuellen Fokuspunkt direkt ins Foto tippen.';
-    const marker = byId('focusMarker');
-    marker.style.display = 'none';
-    if (!canFocus || !previewFocus) return;
-    const [x0, y0, x1, y1, left, top, right, bottom] = previewMapping;
-    const [x, y] = previewFocus;
-    if (x < x0 || x > x1 || y < y0 || y > y1 || x1 <= x0 || y1 <= y0) return;
-    marker.style.left = ((left + (x - x0) * (right - left) / (x1 - x0)) * 100) + '%';
-    marker.style.top = ((top + (y - y0) * (bottom - top) / (y1 - y0)) * 100) + '%';
-    marker.style.display = 'block';
+      ? 'Das ganze Foto bleibt sichtbar. Wähle Füllen oder Smart Crop, um es zuzuschneiden.'
+      : previewScale !== null ? 'Manueller Ausschnitt für dieses Foto gespeichert.'
+        : previewFocus ? 'Manueller Fokuspunkt gespeichert.' : 'Der automatische Ausschnitt ist aktiv.';
   }
+  function closeCropEditor(restoreFocus = false) {
+    cropEdit = null;
+    cropDrag = null;
+    if (cropURL) URL.revokeObjectURL(cropURL);
+    cropURL = null;
+    byId('cropSource').removeAttribute('src');
+    byId('cropEditor').hidden = true;
+    byId('cropStage').hidden = true;
+    byId('editCrop').setAttribute('aria-expanded', 'false');
+    showFocus();
+    if (restoreFocus && !byId('editCrop').disabled) byId('editCrop').focus();
+  }
+  function clampCrop(value, low, high) {
+    return Math.min(high, Math.max(low, value));
+  }
+  function drawCrop() {
+    const state = cropEdit;
+    if (!state?.fullWidth) return;
+    const {fullWidth, fullHeight, ratio, scale} = state;
+    const fullFrameWidth = Math.min(fullWidth, fullHeight * ratio);
+    const fullFrameHeight = fullFrameWidth / ratio;
+    const width = fullFrameWidth / fullWidth * scale;
+    const height = fullFrameHeight / fullHeight * scale;
+    state.x = clampCrop(state.x, width / 2, 1 - width / 2);
+    state.y = clampCrop(state.y, height / 2, 1 - height / 2);
+    const box = byId('cropBox').style;
+    box.left = (state.x - width / 2) * 100 + '%';
+    box.top = (state.y - height / 2) * 100 + '%';
+    box.width = width * 100 + '%';
+    box.height = height * 100 + '%';
+    byId('cropSize').value = Math.round(scale * 100) + ' %';
+  }
+  byId('editCrop').addEventListener('click', async () => {
+    if (byId('editCrop').disabled) return;
+    const preview = byId('preview');
+    const [left, top, right, bottom] = previewMapping;
+    const [x, y] = previewFocus && previewScale !== null
+      ? previewFocus : [(left + right) / 2, (top + bottom) / 2];
+    const state = {photoId: previewPhotoId, x, y, ratio: preview.naturalWidth / preview.naturalHeight};
+    cropEdit = state;
+    byId('cropEditor').hidden = false;
+    byId('editCrop').setAttribute('aria-expanded', 'true');
+    byId('cropZoom').disabled = byId('saveCrop').disabled = true;
+    byId('cropZoom').value = 100;
+    byId('cropSize').value = '';
+    setPanelMessage('cropMessage', 'Originalfoto wird geladen …');
+    showFocus();
+    byId('cancelCrop').focus();
+    try {
+      const response = await fetch(api('api/frame/crop-source.jpg?photo_id=' + encodeURIComponent(state.photoId)), {cache: 'no-store'});
+      if (!response.ok) throw new Error();
+      const blob = await response.blob();
+      if (cropEdit !== state) return;
+      const [width, height] = (response.headers.get('X-Frame-Source-Size') || '').split(',').map(Number);
+      if (!(width > 0 && height > 0 && state.ratio > 0)) throw new Error();
+      cropURL = URL.createObjectURL(blob);
+      byId('cropSource').src = cropURL;
+      await byId('cropSource').decode();
+      if (cropEdit !== state) return;
+      Object.assign(state, {fullWidth: width, fullHeight: height, scale: previewScale ?? 1});
+      byId('cropZoom').value = Math.round(state.scale * 100);
+      byId('cropStage').hidden = false;
+      byId('cropZoom').disabled = byId('saveCrop').disabled = false;
+      setPanelMessage('cropMessage', '');
+      drawCrop();
+      byId('cropBox').focus({preventScroll: true});
+    } catch (_) {
+      if (cropEdit === state) setPanelMessage('cropMessage', 'Das Originalfoto konnte nicht geladen werden.', true);
+    }
+  });
+  byId('cancelCrop').addEventListener('click', () => closeCropEditor(true));
+  byId('cropEditor').addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !editingFocus) closeCropEditor(true);
+  });
+  byId('cropZoom').addEventListener('input', event => {
+    if (!cropEdit?.fullWidth) return;
+    cropEdit.scale = Number(event.target.value) / 100;
+    drawCrop();
+  });
+  const stage = byId('cropStage');
+  stage.addEventListener('pointerdown', event => {
+    if (!cropEdit?.fullWidth || editingFocus || cropDrag || event.button !== 0) return;
+    const bounds = stage.getBoundingClientRect();
+    if (event.target !== byId('cropBox')) {
+      cropEdit.x = (event.clientX - bounds.left) / bounds.width;
+      cropEdit.y = (event.clientY - bounds.top) / bounds.height;
+      drawCrop();
+    }
+    event.preventDefault();
+    byId('cropBox').focus({preventScroll: true});
+    cropDrag = {id: event.pointerId, clientX: event.clientX, clientY: event.clientY, x: cropEdit.x, y: cropEdit.y};
+    stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener('pointermove', event => {
+    if (!cropEdit || cropDrag?.id !== event.pointerId) return;
+    const bounds = stage.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    cropEdit.x = cropDrag.x + (event.clientX - cropDrag.clientX) / bounds.width;
+    cropEdit.y = cropDrag.y + (event.clientY - cropDrag.clientY) / bounds.height;
+    drawCrop();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    stage.addEventListener(type, event => { if (cropDrag?.id === event.pointerId) cropDrag = null; });
+  }
+  byId('cropBox').addEventListener('keydown', event => {
+    if (!cropEdit?.fullWidth || editingFocus) return;
+    const step = event.shiftKey ? .05 : .01;
+    const direction = {ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1]}[event.key];
+    if (!direction) return;
+    event.preventDefault();
+    cropEdit.x += direction[0] * step;
+    cropEdit.y += direction[1] * step;
+    drawCrop();
+  });
+  byId('saveCrop').addEventListener('click', async () => {
+    if (!cropEdit?.fullWidth || editingFocus) return;
+    const {x, y, scale, photoId} = cropEdit;
+    editingFocus = true;
+    byId('saveCrop').disabled = byId('cancelCrop').disabled = byId('cropZoom').disabled = true;
+    setPanelMessage('cropMessage', 'Ausschnitt wird gespeichert …');
+    try {
+      const response = await fetch(api('api/frame/focus'), {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({x, y, crop_scale: scale, photo_id: photoId})
+      });
+      if (!response.ok) throw new Error();
+      closeCropEditor();
+      await refresh();
+      setPanelMessage('message', 'Ausschnitt gespeichert. Die Vorschau zeigt den neuen Bildausschnitt.');
+    } catch (_) {
+      if (cropEdit?.photoId === photoId) setPanelMessage('cropMessage', 'Der Ausschnitt konnte nicht gespeichert werden.', true);
+    } finally {
+      editingFocus = false;
+      byId('cancelCrop').disabled = false;
+      if (cropEdit?.fullWidth) byId('saveCrop').disabled = byId('cropZoom').disabled = false;
+      showFocus();
+    }
+  });
   function showSlideshowPhoto(slot, photoId, refreshImage) {
     const capitalizedSlot = slot === 'current' ? 'Current' : 'Next';
     const img = byId('slide' + capitalizedSlot);
@@ -559,6 +720,8 @@
     previewPhotoId = null;
     previewMapping = null;
     previewFocus = null;
+    previewScale = null;
+    if (cropEdit) closeCropEditor();
     showPhotoQueue();
     showFocus();
     const preview = byId('preview');
@@ -581,6 +744,8 @@
       previewPhotoId = response.headers.get('X-Frame-Id');
       previewMapping = previewHeader(response, 'X-Frame-Map', 8);
       previewFocus = previewHeader(response, 'X-Frame-Focus', 2);
+      const scale = Number(response.headers.get('X-Frame-Crop-Scale'));
+      previewScale = Number.isFinite(scale) && scale >= .2 && scale <= 1 ? scale : null;
       showPhotoQueue();
       showFocus();
     } catch (_) {
@@ -685,7 +850,9 @@
   });
   document.querySelectorAll('.frame').forEach(button => button.addEventListener('click', async () => {
     previewNavigating = true;
+    if (cropEdit) closeCropEditor();
     showPhotoQueue();
+    showFocus();
     document.querySelectorAll('.frame').forEach(item => item.disabled = true);
     byId('message').textContent = 'Foto wird vorbereitet …';
     try {
@@ -697,6 +864,7 @@
     } finally {
       previewNavigating = false;
       showPhotoQueue();
+      showFocus();
       document.querySelectorAll('.frame').forEach(item => item.disabled = false);
     }
   }));
@@ -720,28 +888,6 @@
     } catch (error) {
       setPanelMessage('displayMessage', error.message, true);
     } finally { button.disabled = false; }
-  });
-  byId('preview').addEventListener('click', async event => {
-    if (!previewPhotoId || !previewMapping || previewFitMode === 'contain' || previewNavigating || editingFocus) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const pointerX = (event.clientX - bounds.left) / bounds.width;
-    const pointerY = (event.clientY - bounds.top) / bounds.height;
-    const [x0, y0, x1, y1, left, top, right, bottom] = previewMapping;
-    if (pointerX < left || pointerX > right || pointerY < top || pointerY > bottom
-        || right <= left || bottom <= top) return;
-    const x = x0 + (pointerX - left) * (x1 - x0) / (right - left);
-    const y = y0 + (pointerY - top) * (y1 - y0) / (bottom - top);
-    editingFocus = true;
-    showFocus();
-    byId('message').textContent = 'Manueller Fokus wird berechnet …';
-    try {
-      const response = await fetch(api('api/frame/focus'), {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({x, y, photo_id: previewPhotoId})
-      });
-      if (!response.ok) throw new Error('Fokuspunkt konnte nicht gespeichert werden');
-      await refresh();
-    } catch (error) { byId('message').textContent = error.message; byId('message').className = 'error'; }
-    finally { editingFocus = false; showFocus(); }
   });
   byId('clearFocus').addEventListener('click', async () => {
     if (!previewPhotoId || editingFocus) return;

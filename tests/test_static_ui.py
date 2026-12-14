@@ -15,7 +15,8 @@ HTML = (
 
 class StaticUiTests(unittest.TestCase):
     def test_image_quality_controls_are_present(self) -> None:
-        for control_id in ("fitMode", "unusedArea", "ditherStrength", "clearFocus"):
+        for control_id in ("fitMode", "unusedArea", "ditherStrength", "clearFocus",
+                           "editCrop", "cropBox", "cropZoom", "saveCrop", "cancelCrop"):
             with self.subTest(control_id=control_id):
                 self.assertIn(f'id="{control_id}"', HTML)
         for strength in ("0", "25", "50", "75", "100"):
@@ -52,7 +53,7 @@ class StaticUiTests(unittest.TestCase):
         self.assertTrue(all(len(entries) == 1 for entries in page.ids.values()))
         placement = {
             "photos": ("slideCurrent", "slideNext", "preview", "queuePhoto",
-                       "clearFocus", "cancelQueuedPhoto", "frameStatusList"),
+                       "clearFocus", "cropEditor", "cropBox", "cancelQueuedPhoto", "frameStatusList"),
             "albums": ("album", "photos", "newPhotos", "lastSync", "sync", "albumMessage"),
             "settings": ("scheduleForm", "frameInterval", "nightStart", "nightEnd",
                          "resetSchedule", "fitMode", "orientation", "ditherStrength",

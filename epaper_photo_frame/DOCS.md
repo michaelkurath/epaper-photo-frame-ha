@@ -84,7 +84,7 @@ panel.
 ## Dashboard tabs
 
 - **Fotos** opens first. It shows the current and next photos, photo picking,
-  manual focus, the queue, and the physical frame status.
+  manual cropping, the queue, and the physical frame status.
 - **Alben** shows both Google Photos albums, their counts and last successful
   sync. Paste or replace the first or second link in its own field.
   Existing links are retained and not displayed in either field. Both albums
@@ -206,8 +206,14 @@ commissioning steps.
   out to keep detected faces. At the default 15% unused area it aims for at
   least 85% coverage, but can leave a wider border to protect faces or avoid a
   severely cropped photo without reliable detection. **Ganzes Bild** never
-  crops. Tap the actual photo in either cropping mode to set a manual focus;
-  tapping a blank border has no effect.
+  crops. In either cropping mode, open **Ausschnitt wählen** in **Fotos**.
+  Drag the yellow frame over the uncropped photo with a finger or mouse (or
+  use arrow keys) and use **Rahmengrösse** to zoom. **Ausschnitt speichern**
+  saves the exact frameless crop for this photo, overriding the automatic
+  framing. **Zurück zu Automatik** removes the override. Saving updates the
+  preview and the next normal render of this photo; it doesn't wake the frame
+  or move this photo to the front of the queue. The full-photo thumbnail is
+  only available via the Home Assistant dashboard, without EXIF metadata.
 - Dithering strength is configurable from 0–100%. A value of 0% produces calm,
   hard colour areas; 100% uses full Floyd-Steinberg error diffusion. The 50%
   default first moves colours closer to the Spectra 6 palette and then applies

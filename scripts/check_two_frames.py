@@ -37,6 +37,7 @@ for port, token, other, model, width, height, hours in PROFILES:
     for endpoint in (
         "/api/albums/first", "/api/albums/second", "/api/photo-queue", "/api/schedule",
         "/api/frame-status", "/api/slideshow", "/api/slideshow/current.png", "/api/slideshow/next.png",
+        "/api/frame/crop-source.jpg?photo_id=synthetic",
     ):
         for method in ("GET", "PUT", "DELETE"):
             assert request(port, endpoint, token, method)[0] == 404, (port, endpoint, method)

@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from urllib.request import Request
 
 from frame_app.config import Settings
-from frame_app.image_pipeline import ImagePipeline, RENDER_CACHE_VERSION
+from frame_app.image_pipeline import ImagePipeline, MIN_CROP_SCALE, RENDER_CACHE_VERSION
 from frame_app.models import AlbumSnapshot, StoredPhoto
 from frame_app.sources.base import PhotoSource
 from frame_app.sources.google_photos import (
@@ -49,8 +49,10 @@ class FrameService:
 
     def _paths(self, photo_id: str) -> tuple[Path, Path, Path]:
         key = self._cache_key(photo_id)
-        focus = self.catalogue.get_focus(photo_id)
+        focus = self.catalogue.get_framing(photo_id)
         focus_key = "auto" if focus is None else f"{focus[0]:.6f},{focus[1]:.6f}"
+        if focus is not None and focus[2] is not None:
+            focus_key += f",{focus[2]:.6f}"
         render_key = self._cache_key(
             f"{RENDER_CACHE_VERSION}:{photo_id}:{self.settings.display_model}:"
             f"{self.settings.orientation}:"
@@ -103,15 +105,32 @@ class FrameService:
             self.catalogue.set_state("display_dither", str(dither_strength > 0).lower())
             self.catalogue.set_state("display_dither_strength", str(dither_strength))
 
-    async def set_focus(self, x: float, y: float, *, photo_id: str | None = None) -> tuple[float, float]:
+    async def set_focus(
+        self, x: float, y: float, *, photo_id: str | None = None,
+        crop_scale: float | None = None,
+    ) -> tuple[float, float]:
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             raise ValueError("focus coordinates must be between 0 and 1")
+        if crop_scale is not None and (not photo_id or not MIN_CROP_SCALE <= crop_scale <= 1.0):
+            raise ValueError("A crop needs a photo ID and a scale between 0.20 and 1")
         async with self._frame_lock:
+            if crop_scale is not None and self.settings.fit_mode == "contain":
+                raise ValueError("Manual cropping is not available in Whole Image mode")
             photo = self._preview_photo()
             if photo is None or (photo_id is not None and photo.id != photo_id):
                 raise LookupError("The previewed photo is no longer selected")
-            self.catalogue.set_focus(photo.id, x, y)
+            self.catalogue.set_focus(photo.id, x, y, crop_scale)
             return (x, y)
+
+    async def crop_reference(self, photo_id: str) -> tuple[bytes, tuple[int, int]]:
+        async with self._frame_lock:
+            photo = self._preview_photo()
+            if photo is None or photo.id != photo_id:
+                raise LookupError("The previewed photo is no longer selected")
+            original, _, _ = self._paths(photo.id)
+            if not original.is_file():
+                raise LookupError("The original preview photo is unavailable")
+        return await asyncio.to_thread(ImagePipeline.crop_reference, original)
 
     async def clear_focus(self, *, photo_id: str | None = None) -> None:
         async with self._frame_lock:
@@ -175,13 +194,15 @@ class FrameService:
         if not original.exists():
             await self._download(photo, original)
         if not png.exists():
+            focus = self.catalogue.get_framing(photo.id)
             pipeline = ImagePipeline(
                 self.settings.dimensions,
                 fit_mode=self.settings.fit_mode,
                 dither=self.settings.dither,
                 dither_strength=self.settings.dither_strength,
                 smart_unused_percent=self.settings.smart_unused_percent,
-                focus_point=self.catalogue.get_focus(photo.id),
+                focus_point=focus[:2] if focus is not None else None,
+                crop_scale=focus[2] if focus is not None else None,
             )
             await asyncio.to_thread(pipeline.render_png, original.read_bytes(), png)
         if not raw.exists():
