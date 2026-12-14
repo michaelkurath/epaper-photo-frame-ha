@@ -29,6 +29,7 @@ SMART_DEFAULT_UNUSED_PERCENT = 15
 DITHER_DEFAULT_STRENGTH = 50
 RENDER_CACHE_VERSION = "quality-v2-smart-framing"
 PREVIEW_MAPPING_KEY = "frame_preview_mapping"
+MIN_CROP_SCALE = 0.20
 
 
 def _pixel_values(image: Image.Image):
@@ -48,6 +49,7 @@ class ImagePipeline:
         smart_unused_percent: int = SMART_DEFAULT_UNUSED_PERCENT,
         focus_point: tuple[float, float] | None = None,
         face_detector: FaceDetector | None = None,
+        crop_scale: float | None = None,
     ) -> None:
         self.dimensions = dimensions
         self.fit_mode = fit_mode
@@ -56,6 +58,7 @@ class ImagePipeline:
         self.smart_unused_percent = smart_unused_percent
         self.smart_target_coverage = 1.0 - smart_unused_percent / 100
         self.focus_point = focus_point
+        self.crop_scale = crop_scale
         self.face_detector = face_detector or self._detect_faces_opencv
         if fit_mode not in {"cover", "contain", "smart"}:
             raise ValueError("fit_mode must be cover, contain or smart")
@@ -65,6 +68,8 @@ class ImagePipeline:
             raise ValueError("dither_strength must be between 0 and 100")
         if focus_point and not all(0.0 <= value <= 1.0 for value in focus_point):
             raise ValueError("focus_point coordinates must be between 0 and 1")
+        if crop_scale is not None and (focus_point is None or not MIN_CROP_SCALE <= crop_scale <= 1.0):
+            raise ValueError("crop_scale needs a focus point and must be between 0.20 and 1")
 
     @staticmethod
     def _palette_image() -> Image.Image:
@@ -177,6 +182,14 @@ class ImagePipeline:
         if self.fit_mode == "contain":
             return (0, 0, width, height)
         w, h = self.dimensions
+        if self.crop_scale is not None and self.focus_point is not None:
+            scale = min(width / w, height / h) * self.crop_scale
+            crop_w = min(width, max(1, round(w * scale)))
+            crop_h = min(height, max(1, round(h * scale)))
+            fx, fy = self.focus_point
+            x = self._crop_origin(width, crop_w, fx * width, width, 0)
+            y = self._crop_origin(height, crop_h, fy * height, height, 0)
+            return (x, y, x + crop_w, y + crop_h)
         coverage = self.smart_target_coverage if self.fit_mode == "smart" else 1.0
         target_ratio = w / h
         if width / height > target_ratio:
@@ -243,7 +256,7 @@ class ImagePipeline:
         image = ImageOps.exif_transpose(image).convert("RGB")
         crop = self._crop_box(image)
         cropped = image.crop(crop)
-        if self.fit_mode == "cover":
+        if self.fit_mode == "cover" or (self.crop_scale is not None and self.fit_mode != "contain"):
             fitted = self._enhance(cropped.resize(self.dimensions, Image.Resampling.LANCZOS))
             x, y = 0, 0
             content_width, content_height = self.dimensions
@@ -262,6 +275,17 @@ class ImagePipeline:
                    crop[2] / image.width, crop[3] / image.height,
                    x / w, y / h, (x + content_width) / w, (y + content_height) / h]
         return fitted, mapping
+
+    @staticmethod
+    def crop_reference(path: Path) -> tuple[bytes, tuple[int, int]]:
+        """An oriented thumbnail, without source EXIF or other image metadata."""
+        with Image.open(path) as opened:
+            original = ImageOps.exif_transpose(opened).convert("RGB")
+            size = original.size
+            original.thumbnail((1200, 1200), Image.Resampling.LANCZOS)
+            output = BytesIO()
+            original.save(output, format="JPEG", quality=85)
+            return output.getvalue(), size
 
     def _fit(self, image: Image.Image) -> Image.Image:
         return self._fit_with_mapping(image)[0]

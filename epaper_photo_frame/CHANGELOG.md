@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.10 - 2026-12-14
+
+- Pick a per-photo manual crop directly on the uncropped portrait or landscape
+  preview, with a moveable frame and adjustable size. The saved image keeps the
+  physical display ratio and can be reset to automatic framing.
+- Keep old focus points intact. The edit changes Home Assistant only, not the
+  firmware, the slideshow timing, or the photo queue.
+
 ## 0.6.9 - 2026-12-13
 
 - Add or replace both Google Photos links under **Alben**. Existing links

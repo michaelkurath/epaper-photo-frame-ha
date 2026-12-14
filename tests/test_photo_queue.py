@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from io import BytesIO
 import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode, urlsplit
+
+from PIL import Image
 
 from frame_app.config import Settings
 from frame_app.main import app, lifespan
@@ -285,6 +288,48 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.slideshow(), {
                 "current_photo_id": "red", "next_photo_id": "blue", "next_mode": "automatic",
             })
+
+    async def test_manual_crop_retains_zoom_and_does_not_move_the_queue(self):
+        async with lifespan(app):
+            await self.queue("blue")
+            _, preview_headers, _ = await request("GET", "/api/preview.png")
+            photo_id = preview_headers[b"x-frame-id"].decode()
+            payload = {"photo_id": photo_id, "x": .25, "y": .75, "crop_scale": .42}
+            self.assertEqual((await request("POST", "/api/frame/focus", payload=payload))[0], 200)
+            await self.check_queue("blue")
+            _, hs, _ = await request("GET", "/api/preview.png")
+            self.assertEqual(json.loads(hs[b"x-frame-focus"]), [.25, .75])
+            self.assertEqual(float(hs[b"x-frame-crop-scale"]), .42)
+            self.assertEqual(self.catalogue.get_framing(photo_id), (.25, .75, .42))
+            for invalid in (0, .19, 1.01):
+                self.assertEqual((await request("POST", "/api/frame/focus", payload={
+                    **payload, "crop_scale": invalid,
+                }))[0], 422)
+            self.assertEqual(self.catalogue.get_framing(photo_id), (.25, .75, .42))
+            self.assertEqual((await request("DELETE", f"/api/frame/focus?photo_id={photo_id}"))[0], 200)
+            self.assertIsNone(self.catalogue.get_framing(photo_id))
+            await self.check_queue("blue")
+
+    async def test_crop_source_respects_preview_and_has_no_exif_or_browser_cache(self):
+        async with lifespan(app):
+            _, headers, _ = await request("GET", "/api/preview.png")
+            photo_id = headers[b"x-frame-id"].decode()
+            source = self.folder / "cache" / "original" / f"{FrameService._cache_key(photo_id)}.image"
+            fixture = Image.new("RGB", (1600, 800), "yellow")
+            exif = fixture.getexif()
+            exif[274] = 6  # Rotate clockwise; full image is now 800 × 1600.
+            exif[315] = "private metadata"
+            fixture.save(source, format="JPEG", exif=exif)
+            code, hs, data = await request("GET", f"/api/frame/crop-source.jpg?photo_id={photo_id}")
+            self.assertEqual(code, 200)
+            self.assertEqual(hs[b"cache-control"], b"private, no-store")
+            self.assertEqual(hs[b"x-frame-source-size"], b"800,1600")
+            with Image.open(BytesIO(data)) as processed:
+                self.assertEqual(processed.size, (600, 1200))
+                self.assertFalse(processed.getexif())
+            await request("POST", "/api/frame/next")
+            code, _, _ = await request("GET", f"/api/frame/crop-source.jpg?photo_id={photo_id}")
+            self.assertEqual(code, 404)
 
     async def test_focus_changes_only_the_photo_identified_in_the_preview(self):
         async with lifespan(app):

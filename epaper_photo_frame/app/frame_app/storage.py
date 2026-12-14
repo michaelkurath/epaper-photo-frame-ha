@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from frame_app.image_pipeline import MIN_CROP_SCALE
 from frame_app.models import AlbumSnapshot, StoredPhoto
 
 
@@ -324,22 +325,37 @@ class Catalogue:
         cls._set_state_in(db, "last_frame_at", str(timestamp))
         return photo_id
 
-    def set_focus(self, photo_id: str, x: float, y: float) -> None:
-        self.set_state(f"focus:{photo_id}", f"{x:.6f},{y:.6f}")
+    def set_focus(self, photo_id: str, x: float, y: float, crop_scale: float | None = None) -> None:
+        value = f"{x:.6f},{y:.6f}"
+        if crop_scale is not None:
+            value += f",{crop_scale:.6f}"
+        self.set_state(f"focus:{photo_id}", value)
 
     def clear_focus(self, photo_id: str) -> None:
         with self._connect() as db:
             db.execute("DELETE FROM state WHERE key = ?", (f"focus:{photo_id}",))
 
-    def get_focus(self, photo_id: str) -> tuple[float, float] | None:
+    def get_framing(self, photo_id: str) -> tuple[float, float, float | None] | None:
         value = self.get_state(f"focus:{photo_id}")
         if not value:
             return None
         try:
-            x, y = (float(part) for part in value.split(",", 1))
+            parts = [float(part) for part in value.split(",")]
         except (TypeError, ValueError):
             return None
-        return (x, y) if 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 else None
+        if len(parts) not in (2, 3):
+            return None
+        x, y = parts[:2]
+        scale = parts[2] if len(parts) == 3 else None
+        if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
+            return None
+        if scale is not None and not MIN_CROP_SCALE <= scale <= 1.0:
+            return None
+        return x, y, scale
+
+    def get_focus(self, photo_id: str) -> tuple[float, float] | None:
+        framing = self.get_framing(photo_id)
+        return framing[:2] if framing else None
 
     def record_device_report(
         self,

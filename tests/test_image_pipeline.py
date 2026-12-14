@@ -62,6 +62,21 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertEqual(mapping[:4], [0, 0, 1, 1])
         self.assertGreater(mapping[4], 0)
 
+    def test_manual_selection_has_display_aspect_and_no_smart_borders(self) -> None:
+        original = Image.new("RGB", (1200, 900), "white")
+        with self.subTest("landscape clamped to bottom right"):
+            pipeline = ImagePipeline((800, 480), fit_mode="smart", focus_point=(1, 1), crop_scale=.5)
+            self.assertEqual(pipeline._crop_box(original), (600, 540, 1200, 900))
+            fitted, mapping = pipeline._fit_with_mapping(original)
+            self.assertEqual(fitted.size, (800, 480))
+            self.assertEqual(mapping, [.5, .6, 1., 1., 0., 0., 1., 1.])
+        with self.subTest("portrait clamped to upper left"):
+            pipeline = ImagePipeline((480, 800), fit_mode="cover", focus_point=(0, 0), crop_scale=.5)
+            self.assertEqual(pipeline._crop_box(original), (0, 0, 270, 450))
+        with self.subTest("whole image ignores manually saved crop"):
+            pipeline = ImagePipeline((800, 480), fit_mode="contain", focus_point=(1, 1), crop_scale=.5)
+            self.assertEqual(pipeline._crop_box(original), (0, 0, 1200, 900))
+
     def test_fill_honours_an_explicit_manual_focus_without_face_detection(self) -> None:
         image = Image.new("RGB", (400, 600), "blue")
         with patch.object(ImagePipeline, "_detect_faces_opencv", side_effect=AssertionError("unexpected face detection")):
