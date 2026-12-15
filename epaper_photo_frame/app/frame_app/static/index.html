@@ -68,9 +68,10 @@
     #cropEditor { margin-top: 14px; display: grid; gap: 10px; }
     #cropEditor[hidden], #cropStage[hidden] { display: none; }
     #cropEditor .controls { margin-bottom: 0; }
-    #cropStage { width: fit-content; max-width: 100%; margin: 0 auto; position: relative; overflow: hidden;
+    #cropStage { width: min(100%, calc(54vh * var(--stage-ratio, 1))); aspect-ratio: var(--stage-ratio, 1);
+      margin: 0 auto; position: relative; overflow: hidden; background: white;
       border-radius: 8px; touch-action: none; cursor: crosshair; user-select: none; }
-    #cropSource { display: block; width: auto; height: auto; max-height: 48vh; max-width: 100%;
+    #cropSource { position: absolute; display: block; inset: auto; width: auto; height: auto; max-width: none;
       border-radius: 0; pointer-events: none; }
     #cropBox { position: absolute; margin: 0; padding: 0; min-width: 0; min-height: 0; border-radius: 0;
       border: 2px solid #ffcc33; background: transparent; box-shadow: 0 0 0 160vmax #0b1016a0;
@@ -153,7 +154,7 @@
             <button id="clearFocus" type="button" class="secondary compact" disabled>Zurück zu Automatik</button>
           </div>
           <section id="cropEditor" aria-label="Manueller Bildausschnitt" hidden>
-            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger oder Maus. Die Pfeiltasten verschieben ihn ebenfalls.</p>
+            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger, Maus oder Pfeiltasten. Ausserhalb des Fotos bleibt der Ausschnitt weiss.</p>
             <div id="cropStage" hidden>
               <img id="cropSource" alt="Unbeschnittene Vorschau des ausgewählten Fotos" draggable="false">
               <button id="cropBox" type="button" aria-label="Ausschnittrahmen verschieben" aria-describedby="cropHelp"></button>
@@ -591,13 +592,23 @@
     const fullFrameHeight = fullFrameWidth / ratio;
     const width = fullFrameWidth / fullWidth * scale;
     const height = fullFrameHeight / fullHeight * scale;
-    state.x = clampCrop(state.x, width / 2, 1 - width / 2);
-    state.y = clampCrop(state.y, height / 2, 1 - height / 2);
+    const sourceWidth = fullWidth / (fullWidth + fullFrameWidth);
+    const sourceHeight = fullHeight / (fullHeight + fullFrameHeight);
+    const offsetX = (1 - sourceWidth) / 2;
+    const offsetY = (1 - sourceHeight) / 2;
+    state.x = clampCrop(state.x, 0, 1);
+    state.y = clampCrop(state.y, 0, 1);
+    byId('cropStage').style.setProperty('--stage-ratio', (fullWidth + fullFrameWidth) / (fullHeight + fullFrameHeight));
+    const source = byId('cropSource').style;
+    Object.assign(source, {
+      left: offsetX * 100 + '%', top: offsetY * 100 + '%',
+      width: sourceWidth * 100 + '%', height: sourceHeight * 100 + '%'
+    });
     const box = byId('cropBox').style;
-    box.left = (state.x - width / 2) * 100 + '%';
-    box.top = (state.y - height / 2) * 100 + '%';
-    box.width = width * 100 + '%';
-    box.height = height * 100 + '%';
+    box.left = (offsetX + (state.x - width / 2) * sourceWidth) * 100 + '%';
+    box.top = (offsetY + (state.y - height / 2) * sourceHeight) * 100 + '%';
+    box.width = width * sourceWidth * 100 + '%';
+    box.height = height * sourceHeight * 100 + '%';
     byId('cropSize').value = Math.round(scale * 100) + ' %';
   }
   byId('editCrop').addEventListener('click', async () => {
@@ -650,7 +661,7 @@
   const stage = byId('cropStage');
   stage.addEventListener('pointerdown', event => {
     if (!cropEdit?.fullWidth || editingFocus || cropDrag || event.button !== 0) return;
-    const bounds = stage.getBoundingClientRect();
+    const bounds = byId('cropSource').getBoundingClientRect();
     if (event.target !== byId('cropBox')) {
       cropEdit.x = (event.clientX - bounds.left) / bounds.width;
       cropEdit.y = (event.clientY - bounds.top) / bounds.height;
@@ -663,7 +674,7 @@
   });
   stage.addEventListener('pointermove', event => {
     if (!cropEdit || cropDrag?.id !== event.pointerId) return;
-    const bounds = stage.getBoundingClientRect();
+    const bounds = byId('cropSource').getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     cropEdit.x = cropDrag.x + (event.clientX - cropDrag.clientX) / bounds.width;
     cropEdit.y = cropDrag.y + (event.clientY - cropDrag.clientY) / bounds.height;

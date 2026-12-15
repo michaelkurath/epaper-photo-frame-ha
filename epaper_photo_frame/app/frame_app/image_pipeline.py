@@ -187,8 +187,8 @@ class ImagePipeline:
             crop_w = min(width, max(1, round(w * scale)))
             crop_h = min(height, max(1, round(h * scale)))
             fx, fy = self.focus_point
-            x = self._crop_origin(width, crop_w, fx * width, width, 0)
-            y = self._crop_origin(height, crop_h, fy * height, height, 0)
+            x = min(width - 1, max(1 - crop_w, round(fx * width - crop_w / 2)))
+            y = min(height - 1, max(1 - crop_h, round(fy * height - crop_h / 2)))
             return (x, y, x + crop_w, y + crop_h)
         coverage = self.smart_target_coverage if self.fit_mode == "smart" else 1.0
         target_ratio = w / h
@@ -255,6 +255,25 @@ class ImagePipeline:
     def _fit_with_mapping(self, image: Image.Image) -> tuple[Image.Image, list[float]]:
         image = ImageOps.exif_transpose(image).convert("RGB")
         crop = self._crop_box(image)
+        if crop[0] < 0 or crop[1] < 0 or crop[2] > image.width or crop[3] > image.height:
+            # Resize/enhance the real pixels separately: white padding is not
+            # part of the photo and must not influence its colour or contrast.
+            left, top, right, bottom = crop
+            source = (max(0, left), max(0, top), min(right, image.width), min(bottom, image.height))
+            w, h = self.dimensions
+            sx, sy = w / (right - left), h / (bottom - top)
+            x0 = min(w - 1, round((source[0] - left) * sx))
+            y0 = min(h - 1, round((source[1] - top) * sy))
+            x1 = max(x0 + 1, round((source[2] - left) * sx))
+            y1 = max(y0 + 1, round((source[3] - top) * sy))
+            content = self._enhance(image.crop(source).resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS))
+            fitted = Image.new("RGB", self.dimensions, SPECTRA6_PALETTE[0])
+            fitted.paste(content, (x0, y0))
+            return fitted, [
+                source[0] / image.width, source[1] / image.height,
+                source[2] / image.width, source[3] / image.height,
+                x0 / w, y0 / h, x1 / w, y1 / h,
+            ]
         cropped = image.crop(crop)
         if self.fit_mode == "cover" or (self.crop_scale is not None and self.fit_mode != "contain"):
             fitted = self._enhance(cropped.resize(self.dimensions, Image.Resampling.LANCZOS))
@@ -301,6 +320,12 @@ class ImagePipeline:
                 nearest = fitted.quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB")
                 fitted = Image.blend(nearest, fitted, self.dither_strength / 100)
             result = fitted.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+        if self.crop_scale is not None and self.fit_mode != "contain" and mapping[4:] != [0, 0, 1, 1]:
+            # Keep error diffusion from spilling coloured dots into the padding.
+            w, h = self.dimensions
+            x0, y0, x1, y1 = (round(a * b) for a, b in zip(mapping[4:], (w, h, w, h)))
+            for box in ((0, 0, w, y0), (0, y1, w, h), (0, y0, x0, y1), (x1, y0, w, y1)):
+                result.paste(0, box)
         result.info[PREVIEW_MAPPING_KEY] = json.dumps(mapping, separators=(",", ":"))
         return result
 

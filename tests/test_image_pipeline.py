@@ -62,17 +62,23 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertEqual(mapping[:4], [0, 0, 1, 1])
         self.assertGreater(mapping[4], 0)
 
-    def test_manual_selection_has_display_aspect_and_no_smart_borders(self) -> None:
-        original = Image.new("RGB", (1200, 900), "white")
-        with self.subTest("landscape clamped to bottom right"):
+    def test_manual_selection_can_extend_beyond_the_photo(self) -> None:
+        original = Image.new("RGB", (1200, 900), (220, 30, 30))
+        with self.subTest("overhang to the bottom right"):
             pipeline = ImagePipeline((800, 480), fit_mode="smart", focus_point=(1, 1), crop_scale=.5)
-            self.assertEqual(pipeline._crop_box(original), (600, 540, 1200, 900))
+            self.assertEqual(pipeline._crop_box(original), (900, 720, 1500, 1080))
             fitted, mapping = pipeline._fit_with_mapping(original)
             self.assertEqual(fitted.size, (800, 480))
-            self.assertEqual(mapping, [.5, .6, 1., 1., 0., 0., 1., 1.])
-        with self.subTest("portrait clamped to upper left"):
+            self.assertEqual(mapping, [.75, .8, 1., 1., 0., 0., .5, .5])
+            source = BytesIO()
+            original.save(source, format="PNG")
+            quantized = pipeline.quantize(source.getvalue())
+            self.assertEqual(set(quantized.crop((400, 0, 800, 480)).getdata()), {0})
+            self.assertEqual(set(quantized.crop((0, 240, 800, 480)).getdata()), {0})
+            self.assertNotEqual(quantized.getpixel((150, 150)), 0)
+        with self.subTest("overhang to the upper left"):
             pipeline = ImagePipeline((480, 800), fit_mode="cover", focus_point=(0, 0), crop_scale=.5)
-            self.assertEqual(pipeline._crop_box(original), (0, 0, 270, 450))
+            self.assertEqual(pipeline._crop_box(original), (-135, -225, 135, 225))
         with self.subTest("whole image ignores manually saved crop"):
             pipeline = ImagePipeline((800, 480), fit_mode="contain", focus_point=(1, 1), crop_scale=.5)
             self.assertEqual(pipeline._crop_box(original), (0, 0, 1200, 900))
