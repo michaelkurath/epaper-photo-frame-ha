@@ -7,9 +7,9 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -72,6 +72,17 @@ class QueuedPhotoOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     photo_id: str = Field(min_length=1, max_length=256)
+
+
+class PhotoOrderOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    photo_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(max_length=500)
+    expected_photo_ids: list[Annotated[str, Field(min_length=1, max_length=256)]] | None = Field(default=None, max_length=500)
+
+
+class FavoriteOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    favorite: bool = Field(strict=True)
 
 
 class FocusOptions(BaseModel):
@@ -181,7 +192,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.10",
+    version="0.6.11",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -289,6 +300,8 @@ async def save_photo_queue(
         current.catalogue.queue_photo(options.photo_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"photo_id": options.photo_id}
 
 
@@ -296,6 +309,57 @@ async def save_photo_queue(
 async def cancel_photo_queue(current: FrameService = Depends(_service)) -> dict[str, str | None]:
     current.catalogue.cancel_queued_photo()
     return {"photo_id": None}
+
+
+@app.get("/api/photos")
+async def photo_page(
+    offset: int = Query(0, ge=0, le=2_147_483_647), limit: int = Query(60, ge=1, le=100),
+    favorites_only: bool = False, current: FrameService = Depends(_service),
+) -> dict[str, object]:
+    return current.catalogue.photo_page(offset, limit, favorites_only)
+
+
+@app.get("/api/photos/{photo_id}/thumbnail.jpg")
+async def photo_thumbnail(photo_id: str, current: FrameService = Depends(_service)) -> Response:
+    try:
+        jpg = await current.thumbnail(photo_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (OSError, ValueError, GooglePhotosError) as exc:
+        raise HTTPException(status_code=502, detail="Vorschaubild nicht verfügbar.") from exc
+    return Response(jpg, media_type="image/jpeg", headers={
+        "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.put("/api/photos/{photo_id}/favorite")
+async def set_favorite(
+    photo_id: str, options: FavoriteOptions, current: FrameService = Depends(_service),
+) -> dict[str, str | bool]:
+    try:
+        current.catalogue.set_favorite(photo_id, options.favorite)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"photo_id": photo_id, "favorite": options.favorite}
+
+
+@app.get("/api/photo-queue/order")
+async def get_queue_order(current: FrameService = Depends(_service)) -> dict[str, list[str]]:
+    return {"photo_ids": current.catalogue.queue_order()}
+
+
+@app.put("/api/photo-queue/order")
+async def set_queue_order(
+    options: PhotoOrderOptions, current: FrameService = Depends(_service),
+) -> dict[str, list[str]]:
+    try:
+        if not current.catalogue.set_queue_order(options.photo_ids, expected=options.expected_photo_ids):
+            raise HTTPException(status_code=409, detail="Die Warteschlange hat sich geändert.")
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"photo_ids": options.photo_ids}
 
 
 @app.get("/api/slideshow")
@@ -373,6 +437,18 @@ async def previous_preview(current: FrameService = Depends(_service)) -> dict[st
 @app.post("/api/frame/next")
 async def next_preview(current: FrameService = Depends(_service)) -> dict[str, str]:
     return await _select_preview("next", current)
+
+
+@app.post("/api/frame/select")
+async def select_preview(
+    options: QueuedPhotoOptions, current: FrameService = Depends(_service),
+) -> dict[str, str]:
+    try:
+        return {"photo_id": await current.select_preview(options.photo_id)}
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (OSError, ValueError, GooglePhotosError) as exc:
+        raise HTTPException(status_code=502, detail="Foto konnte nicht geladen werden.") from exc
 
 
 @app.post("/api/frame/random")

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.11 - 2026-12-15
+
+- Browse the full synced photo library and mark favourites in the **Fotos** tab.
+- Build and reorder a persistent queue of upcoming photos by drag and drop or
+  with move buttons. The current photo stays in place until the frame refreshes.
+- This update only changes the 7.3-inch Home Assistant app. No firmware update.
+
 ## 0.6.10 - 2026-12-14
 
 - Pick a per-photo manual crop directly on the uncropped portrait or landscape
