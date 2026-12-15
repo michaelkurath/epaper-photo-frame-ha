@@ -59,7 +59,7 @@ class FrameService:
         focus = self.catalogue.get_framing(photo_id)
         focus_key = "auto" if focus is None else f"{focus[0]:.6f},{focus[1]:.6f}"
         if focus is not None and focus[2] is not None:
-            focus_key += f",{focus[2]:.6f}"
+            focus_key += f",{focus[2]:.6f},white-padding-v1"
         render_key = self._cache_key(
             f"{RENDER_CACHE_VERSION}:{photo_id}:{self.settings.display_model}:"
             f"{self.settings.orientation}:"

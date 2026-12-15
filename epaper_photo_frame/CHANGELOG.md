@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.12 - 2026-12-15
+
+- Let the manual framing box extend past the source photo. Empty areas stay pure white on the preview and the frame.
+
 ## 0.6.11 - 2026-12-15
 
 - Browse the full synced photo library and mark favourites in the **Fotos** tab.
