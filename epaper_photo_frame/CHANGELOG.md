@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.13 - 2026-12-15
+
+- Enlarge the manual crop beyond 100%, or fit the entire photo in one step while keeping the display aspect ratio and white padding.
+
 ## 0.6.12 - 2026-12-15
 
 - Let the manual framing box extend past the source photo. Empty areas stay pure white on the preview and the frame.

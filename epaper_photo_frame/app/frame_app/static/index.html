@@ -154,15 +154,16 @@
             <button id="clearFocus" type="button" class="secondary compact" disabled>Zurück zu Automatik</button>
           </div>
           <section id="cropEditor" aria-label="Manueller Bildausschnitt" hidden>
-            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger, Maus oder Pfeiltasten. Ausserhalb des Fotos bleibt der Ausschnitt weiss.</p>
+            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger, Maus oder Pfeiltasten. Mit dem Regler kannst du ihn vergrössern. Ausserhalb des Fotos bleibt der Ausschnitt weiss.</p>
             <div id="cropStage" hidden>
               <img id="cropSource" alt="Unbeschnittene Vorschau des ausgewählten Fotos" draggable="false">
               <button id="cropBox" type="button" aria-label="Ausschnittrahmen verschieben" aria-describedby="cropHelp"></button>
             </div>
             <label id="cropZoomLabel" for="cropZoom">Rahmengrösse <output id="cropSize" for="cropZoom">100 %</output>
-              <input id="cropZoom" type="range" min="20" max="100" value="100" disabled>
+              <input id="cropZoom" type="range" min="20" max="180" value="100" disabled>
             </label>
             <div class="controls">
+              <button id="fitFullCrop" type="button" class="secondary compact" disabled>Ganzes Foto einpassen</button>
               <button id="saveCrop" type="button" disabled>Ausschnitt speichern</button>
               <button id="cancelCrop" type="button" class="secondary">Abbrechen</button>
             </div>
@@ -538,6 +539,7 @@
     await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true), loadPhotoLibrary(), loadLibraryOrder()]);
   }
   let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
+  const MAX_CROP_PERCENT = 10000; // Matches the server's MAX_CROP_SCALE.
   let previewMapping = null, previewFocus = null, previewScale = null, previewFitMode = null, editingFocus = false;
   let cropEdit = null, cropURL = null, cropDrag = null;
   let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0;
@@ -592,13 +594,19 @@
     const fullFrameHeight = fullFrameWidth / ratio;
     const width = fullFrameWidth / fullWidth * scale;
     const height = fullFrameHeight / fullHeight * scale;
-    const sourceWidth = fullWidth / (fullWidth + fullFrameWidth);
-    const sourceHeight = fullHeight / (fullHeight + fullFrameHeight);
+    const stageWidth = fullWidth + fullFrameWidth;
+    const stageHeight = fullHeight + fullFrameHeight;
+    // Keep the editor and slider in place while zooming out. Only scale the
+    // photo within the stage so the crop can always be seen at its bounds.
+    const overview = Math.min(1, stageWidth / (fullWidth + fullFrameWidth * scale),
+      stageHeight / (fullHeight + fullFrameHeight * scale));
+    const sourceWidth = fullWidth * overview / stageWidth;
+    const sourceHeight = fullHeight * overview / stageHeight;
     const offsetX = (1 - sourceWidth) / 2;
     const offsetY = (1 - sourceHeight) / 2;
     state.x = clampCrop(state.x, 0, 1);
     state.y = clampCrop(state.y, 0, 1);
-    byId('cropStage').style.setProperty('--stage-ratio', (fullWidth + fullFrameWidth) / (fullHeight + fullFrameHeight));
+    byId('cropStage').style.setProperty('--stage-ratio', stageWidth / stageHeight);
     const source = byId('cropSource').style;
     Object.assign(source, {
       left: offsetX * 100 + '%', top: offsetY * 100 + '%',
@@ -621,7 +629,7 @@
     cropEdit = state;
     byId('cropEditor').hidden = false;
     byId('editCrop').setAttribute('aria-expanded', 'true');
-    byId('cropZoom').disabled = byId('saveCrop').disabled = true;
+    byId('fitFullCrop').disabled = byId('cropZoom').disabled = byId('saveCrop').disabled = true;
     byId('cropZoom').value = 100;
     byId('cropSize').value = '';
     setPanelMessage('cropMessage', 'Originalfoto wird geladen …');
@@ -639,9 +647,13 @@
       await byId('cropSource').decode();
       if (cropEdit !== state) return;
       Object.assign(state, {fullWidth: width, fullHeight: height, scale: previewScale ?? 1});
+      const fill = Math.min(width / state.ratio, height);
+      const contain = Math.max(width / state.ratio, height);
+      state.fitPercent = Math.min(MAX_CROP_PERCENT, Math.ceil(100 * contain / fill));
+      byId('cropZoom').max = Math.min(MAX_CROP_PERCENT, Math.max(180, Math.ceil(state.fitPercent * 1.2), Math.ceil(state.scale * 100)));
       byId('cropZoom').value = Math.round(state.scale * 100);
       byId('cropStage').hidden = false;
-      byId('cropZoom').disabled = byId('saveCrop').disabled = false;
+      byId('fitFullCrop').disabled = byId('cropZoom').disabled = byId('saveCrop').disabled = false;
       setPanelMessage('cropMessage', '');
       drawCrop();
       byId('cropBox').focus({preventScroll: true});
@@ -656,6 +668,13 @@
   byId('cropZoom').addEventListener('input', event => {
     if (!cropEdit?.fullWidth) return;
     cropEdit.scale = Number(event.target.value) / 100;
+    drawCrop();
+  });
+  byId('fitFullCrop').addEventListener('click', () => {
+    if (!cropEdit?.fullWidth || editingFocus) return;
+    cropEdit.x = cropEdit.y = .5;
+    cropEdit.scale = cropEdit.fitPercent / 100;
+    byId('cropZoom').value = cropEdit.fitPercent;
     drawCrop();
   });
   const stage = byId('cropStage');
@@ -697,7 +716,7 @@
     if (!cropEdit?.fullWidth || editingFocus) return;
     const {x, y, scale, photoId} = cropEdit;
     editingFocus = true;
-    byId('saveCrop').disabled = byId('cancelCrop').disabled = byId('cropZoom').disabled = true;
+    byId('saveCrop').disabled = byId('cancelCrop').disabled = byId('fitFullCrop').disabled = byId('cropZoom').disabled = true;
     setPanelMessage('cropMessage', 'Ausschnitt wird gespeichert …');
     try {
       const response = await fetch(api('api/frame/focus'), {
@@ -713,7 +732,7 @@
     } finally {
       editingFocus = false;
       byId('cancelCrop').disabled = false;
-      if (cropEdit?.fullWidth) byId('saveCrop').disabled = byId('cropZoom').disabled = false;
+      if (cropEdit?.fullWidth) byId('saveCrop').disabled = byId('cropZoom').disabled = byId('fitFullCrop').disabled = false;
       showFocus();
     }
   });
@@ -787,7 +806,7 @@
       previewMapping = previewHeader(response, 'X-Frame-Map', 8);
       previewFocus = previewHeader(response, 'X-Frame-Focus', 2);
       const scale = Number(response.headers.get('X-Frame-Crop-Scale'));
-      previewScale = Number.isFinite(scale) && scale >= .2 && scale <= 1 ? scale : null;
+      previewScale = Number.isFinite(scale) && scale >= .2 && scale * 100 <= MAX_CROP_PERCENT ? scale : null;
       showPhotoQueue();
       showFocus();
     } catch (_) {

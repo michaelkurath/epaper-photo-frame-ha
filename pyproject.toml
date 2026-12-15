@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epaper-photo-frame-ha"
-version = "0.6.12"
+version = "0.6.13"
 authors = [
   { name = "Michael Kurath" },
 ]

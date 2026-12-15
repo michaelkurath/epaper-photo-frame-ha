@@ -14,7 +14,7 @@ from urllib.request import Request
 from PIL import Image, ImageOps
 
 from frame_app.config import Settings
-from frame_app.image_pipeline import ImagePipeline, MIN_CROP_SCALE, RENDER_CACHE_VERSION
+from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE, RENDER_CACHE_VERSION
 from frame_app.models import AlbumSnapshot, StoredPhoto
 from frame_app.sources.base import PhotoSource
 from frame_app.sources.google_photos import (
@@ -118,8 +118,8 @@ class FrameService:
     ) -> tuple[float, float]:
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             raise ValueError("focus coordinates must be between 0 and 1")
-        if crop_scale is not None and (not photo_id or not MIN_CROP_SCALE <= crop_scale <= 1.0):
-            raise ValueError("A crop needs a photo ID and a scale between 0.20 and 1")
+        if crop_scale is not None and (not photo_id or not MIN_CROP_SCALE <= crop_scale <= MAX_CROP_SCALE):
+            raise ValueError("A crop needs a photo ID and a scale between 0.20 and 100")
         async with self._frame_lock:
             if crop_scale is not None and self.settings.fit_mode == "contain":
                 raise ValueError("Manual cropping is not available in Whole Image mode")

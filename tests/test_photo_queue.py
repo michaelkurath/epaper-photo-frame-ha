@@ -340,11 +340,17 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(hs[b"x-frame-focus"]), [.25, .75])
             self.assertEqual(float(hs[b"x-frame-crop-scale"]), .42)
             self.assertEqual(self.catalogue.get_framing(photo_id), (.25, .75, .42))
-            for invalid in (0, .19, 1.01):
+            for invalid in (0, .19, 100.01):
                 self.assertEqual((await request("POST", "/api/frame/focus", payload={
                     **payload, "crop_scale": invalid,
                 }))[0], 422)
             self.assertEqual(self.catalogue.get_framing(photo_id), (.25, .75, .42))
+            self.assertEqual((await request("POST", "/api/frame/focus", payload={
+                **payload, "x": .5, "y": .5, "crop_scale": 2.5,
+            }))[0], 200)
+            self.assertEqual(self.catalogue.get_framing(photo_id), (.5, .5, 2.5))
+            _, hs, _ = await request("GET", "/api/preview.png")
+            self.assertEqual(float(hs[b"x-frame-crop-scale"]), 2.5)
             self.assertEqual((await request("DELETE", f"/api/frame/focus?photo_id={photo_id}"))[0], 200)
             self.assertIsNone(self.catalogue.get_framing(photo_id))
             await self.check_queue("blue")
