@@ -30,6 +30,7 @@ DITHER_DEFAULT_STRENGTH = 50
 RENDER_CACHE_VERSION = "quality-v2-smart-framing"
 PREVIEW_MAPPING_KEY = "frame_preview_mapping"
 MIN_CROP_SCALE = 0.20
+MAX_CROP_SCALE = 100.0
 
 
 def _pixel_values(image: Image.Image):
@@ -68,8 +69,8 @@ class ImagePipeline:
             raise ValueError("dither_strength must be between 0 and 100")
         if focus_point and not all(0.0 <= value <= 1.0 for value in focus_point):
             raise ValueError("focus_point coordinates must be between 0 and 1")
-        if crop_scale is not None and (focus_point is None or not MIN_CROP_SCALE <= crop_scale <= 1.0):
-            raise ValueError("crop_scale needs a focus point and must be between 0.20 and 1")
+        if crop_scale is not None and (focus_point is None or not MIN_CROP_SCALE <= crop_scale <= MAX_CROP_SCALE):
+            raise ValueError("crop_scale needs a focus point and must be between 0.20 and 100")
 
     @staticmethod
     def _palette_image() -> Image.Image:
@@ -184,8 +185,8 @@ class ImagePipeline:
         w, h = self.dimensions
         if self.crop_scale is not None and self.focus_point is not None:
             scale = min(width / w, height / h) * self.crop_scale
-            crop_w = min(width, max(1, round(w * scale)))
-            crop_h = min(height, max(1, round(h * scale)))
+            crop_w = max(1, round(w * scale))
+            crop_h = max(1, round(h * scale))
             fx, fy = self.focus_point
             x = min(width - 1, max(1 - crop_w, round(fx * width - crop_w / 2)))
             y = min(height - 1, max(1 - crop_h, round(fy * height - crop_h / 2)))

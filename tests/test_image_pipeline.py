@@ -83,6 +83,16 @@ class ImagePipelineTests(unittest.TestCase):
             pipeline = ImagePipeline((800, 480), fit_mode="contain", focus_point=(1, 1), crop_scale=.5)
             self.assertEqual(pipeline._crop_box(original), (0, 0, 1200, 900))
 
+    def test_manual_crop_larger_than_cover_can_fit_the_whole_portrait(self) -> None:
+        original = Image.new("RGB", (400, 600), (220, 30, 30))
+        pipeline = ImagePipeline((800, 480), focus_point=(.5, .5), crop_scale=2.5)
+        self.assertEqual(pipeline._crop_box(original), (-300, 0, 700, 600))
+        fitted, mapping = pipeline._fit_with_mapping(original)
+        self.assertEqual(mapping, [0., 0., 1., 1., .3, 0., .7, 1.])
+        self.assertEqual(fitted.getpixel((239, 240)), (255, 255, 255))
+        self.assertEqual(fitted.getpixel((560, 240)), (255, 255, 255))
+        self.assertNotEqual(fitted.getpixel((400, 479)), (255, 255, 255))
+
     def test_fill_honours_an_explicit_manual_focus_without_face_detection(self) -> None:
         image = Image.new("RGB", (400, 600), "blue")
         with patch.object(ImagePipeline, "_detect_faces_opencv", side_effect=AssertionError("unexpected face detection")):

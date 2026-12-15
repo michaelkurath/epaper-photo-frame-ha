@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
-from frame_app.image_pipeline import ImagePipeline, MIN_CROP_SCALE
+from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE
 from frame_app.service import FrameService, AlbumLinkValidationError
 from frame_app.sources.google_photos import GooglePhotosError, GooglePhotosPublicAlbum
 from frame_app.storage import Catalogue
@@ -88,7 +88,7 @@ class FavoriteOptions(BaseModel):
 class FocusOptions(BaseModel):
     x: float
     y: float
-    crop_scale: float | None = Field(default=None, ge=MIN_CROP_SCALE, le=1)
+    crop_scale: float | None = Field(default=None, ge=MIN_CROP_SCALE, le=MAX_CROP_SCALE)
     photo_id: str | None = Field(default=None, min_length=1, max_length=256)
 
 
@@ -192,7 +192,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.12",
+    version="0.6.13",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from frame_app.image_pipeline import MIN_CROP_SCALE
+from frame_app.image_pipeline import MAX_CROP_SCALE, MIN_CROP_SCALE
 from frame_app.models import AlbumSnapshot, StoredPhoto
 
 
@@ -419,7 +419,7 @@ class Catalogue:
         scale = parts[2] if len(parts) == 3 else None
         if not 0.0 <= x <= 1.0 or not 0.0 <= y <= 1.0:
             return None
-        if scale is not None and not MIN_CROP_SCALE <= scale <= 1.0:
+        if scale is not None and not MIN_CROP_SCALE <= scale <= MAX_CROP_SCALE:
             return None
         return x, y, scale
 
