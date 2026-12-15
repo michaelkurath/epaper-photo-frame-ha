@@ -118,6 +118,45 @@ class PhotoQueueTests(unittest.IsolatedAsyncioTestCase):
         query = urlencode({"photo_id": photo_id})
         return await request("GET", f"/api/slideshow/{slot}.png?{query}")
 
+    async def test_gallery_favorite_and_ordered_queue_persist_and_advance_after_ack(self):
+        path = "/api/photo-queue/order"
+        async with lifespan(app):
+            code, _, page = await request("GET", "/api/photos?limit=1")
+            self.assertEqual((code, page["total"], len(page["items"])), (200, 2, 1))
+            self.assertEqual((await request("PUT", "/api/photos/red/favorite",
+                                            payload={"favorite": True}))[0], 200)
+            self.assertEqual((await request("PUT", path, payload={"photo_ids": ["red", "blue"]}))[0], 200)
+            self.assertEqual((await request("PUT", path, payload={"photo_ids": ["red", "red"]}))[0], 422)
+            self.assertEqual((await request("PUT", path, payload={"photo_ids": ["unknown"]}))[0], 404)
+            with patch.object(FrameService, "_download", AsyncMock(side_effect=lambda _, p:
+                              Image.new("RGB", (800, 640), "red").save(p, format="PNG"))):
+                code, _, body = await request("GET", "/api/photos/blue/thumbnail.jpg")
+                self.assertEqual(code, 200)
+                with Image.open(BytesIO(body)) as image:
+                    self.assertEqual(image.format, "JPEG")
+                    self.assertLessEqual(image.width, 320)
+
+        async with lifespan(app):
+            _, _, favorites = await request("GET", "/api/photos?favorites_only=true")
+            self.assertEqual(favorites["items"], [{"photo_id": "red", "favorite": True}])
+            self.assertEqual((await request("GET", path))[2], {"photo_ids": ["red", "blue"]})
+            code, headers, raw = await request("GET", "/api/device/current.raw", device=True)
+            self.assertEqual((code, raw), (200, b"red"))
+            delivery = headers[b"x-frame-id"].decode()
+            await self.report(delivery, status="error")
+            self.assertEqual((await request("GET", path))[2], {"photo_ids": ["red", "blue"]})
+            await self.report(delivery)
+            await self.report(delivery)
+            stale_edit = await request("PUT", path, payload={
+                "photo_ids": ["blue", "red"], "expected_photo_ids": ["red", "blue"],
+            })
+            self.assertEqual(stale_edit[0], 409)
+            self.assertEqual((await request("GET", path))[2], {"photo_ids": ["blue"]})
+            self.assertEqual((await self.slideshow())["next_photo_id"], "blue")
+            code, _, selected = await request("POST", "/api/frame/select", payload={"photo_id": "red"})
+            self.assertEqual((code, selected), (200, {"photo_id": "red"}))
+            self.assertEqual((await self.slideshow())["next_photo_id"], "blue")
+
     async def test_hardware_get_and_post_hold_queue_through_restart_until_display_ack(self):
         async with lifespan(app):
             await self.queue("blue")

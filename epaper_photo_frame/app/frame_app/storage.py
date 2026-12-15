@@ -12,6 +12,7 @@ from frame_app.models import AlbumSnapshot, StoredPhoto
 
 
 QUEUED_PHOTO_KEY = "queued_photo"
+QUEUE_TAIL_KEY = "photo_queue_tail"
 AUTO_PHOTO_KEY = "automatic_photo"
 DISPLAYED_PHOTO_KEY = "confirmed_display_photo"
 FIRST_ALBUM_URL_KEY = "first_album_url"
@@ -46,6 +47,7 @@ class Catalogue:
                     shown_count INTEGER NOT NULL DEFAULT 0,
                     last_shown_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS photo_favorites (photo_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS state (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -181,9 +183,9 @@ class Catalogue:
                           SELECT m.source_url FROM album_membership AS m
                           WHERE m.photo_id = photos.id ORDER BY m.slot LIMIT 1
                       ) WHERE active = 1""")
-        for key in (QUEUED_PHOTO_KEY, AUTO_PHOTO_KEY):
-            if cls._pending_in(db, key) is None:
-                db.execute("DELETE FROM state WHERE key = ?", (key,))
+        cls._set_queue_in(db, cls._queue_in(db))
+        if cls._pending_in(db, AUTO_PHOTO_KEY) is None:
+            db.execute("DELETE FROM state WHERE key = ?", (AUTO_PHOTO_KEY,))
 
     def remove_second_album(self) -> None:
         with self._connect() as db:
@@ -240,24 +242,89 @@ class Catalogue:
         ).fetchone()
         return pending if active else None
 
+
+    @classmethod
+    def _queue_in(cls, db: sqlite3.Connection) -> list[str]:
+        head = cls._pending_in(db, QUEUED_PHOTO_KEY)
+        tail = json.loads(cls._state_in(db, QUEUE_TAIL_KEY) or "[]")
+        active = {row["id"] for row in db.execute("SELECT id FROM photos WHERE active = 1")}
+        return ([head["photo_id"]] if head else []) + [item for item in tail if item in active]
+
+    @classmethod
+    def _set_queue_in(cls, db: sqlite3.Connection, photo_ids: list[str]) -> None:
+        head = cls._pending_in(db, QUEUED_PHOTO_KEY)
+        if photo_ids:
+            if head is None or head["photo_id"] != photo_ids[0]:
+                cls._set_state_in(db, QUEUED_PHOTO_KEY, json.dumps(
+                    {"photo_id": photo_ids[0], "delivery_id": f"queue-{uuid4().hex}"}
+                ))
+        else:
+            db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
+        cls._set_state_in(db, QUEUE_TAIL_KEY, json.dumps(photo_ids[1:]))
+
     def queue_photo(self, photo_id: str) -> dict[str, str]:
-        pending = {"photo_id": photo_id, "delivery_id": f"queue-{uuid4().hex}"}
         with self._connect() as db:
-            self._set_state_in(db, QUEUED_PHOTO_KEY, json.dumps(pending))
-            active = db.execute(
-                "SELECT 1 FROM photos WHERE id = ? AND active = 1", (photo_id,)
-            ).fetchone()
-            if not active:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM photos WHERE id = ? AND active = 1", (photo_id,)).fetchone():
                 raise LookupError("Photo is no longer in the album")
-        return pending
+            ids = self._queue_in(db)
+            if photo_id not in ids and len(ids) >= 500:
+                raise ValueError("Die Warteschlange ist voll.")
+            self._set_queue_in(db, [photo_id] + [item for item in ids if item != photo_id])
+            pending = self._pending_in(db, QUEUED_PHOTO_KEY)
+            assert pending is not None
+            return pending
 
     def queued_photo(self) -> dict[str, str] | None:
         with self._connect() as db:
             return self._pending_in(db, QUEUED_PHOTO_KEY)
 
-    def cancel_queued_photo(self) -> None:
+    def queue_order(self) -> list[str]:
         with self._connect() as db:
-            db.execute("DELETE FROM state WHERE key = ?", (QUEUED_PHOTO_KEY,))
+            db.execute("BEGIN")
+            return self._queue_in(db)
+
+    def set_queue_order(self, photo_ids: list[str], *, expected: list[str] | None = None) -> bool:
+        if len(photo_ids) > 500 or len(photo_ids) != len(set(photo_ids)):
+            raise ValueError("Die Warteschlange darf bis zu 500 unterschiedliche Fotos enthalten.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if expected is not None and expected != self._queue_in(db):
+                return False
+            active = {row["id"] for row in db.execute("SELECT id FROM photos WHERE active = 1")}
+            if not set(photo_ids).issubset(active):
+                raise LookupError("Ein Foto ist nicht mehr im Album.")
+            self._set_queue_in(db, photo_ids)
+            return True
+
+    def cancel_queued_photo(self) -> None:
+        self.set_queue_order([])
+
+    def photo_page(self, offset: int, limit: int, favorites_only: bool) -> dict[str, object]:
+        with self._connect() as db:
+            db.execute("BEGIN")
+            where = """
+                FROM photos AS p LEFT JOIN photo_favorites AS f ON f.photo_id = p.id
+                WHERE p.active = 1 AND (? = 0 OR f.photo_id IS NOT NULL)
+            """
+            total = db.execute("SELECT count(*) " + where, (favorites_only,)).fetchone()[0]
+            rows = db.execute(
+                "SELECT p.id, f.photo_id IS NOT NULL AS favorite " + where
+                + " ORDER BY p.discovered_at DESC, p.id LIMIT ? OFFSET ?",
+                (favorites_only, limit, offset),
+            ).fetchall()
+            return {"items": [{"photo_id": row["id"], "favorite": bool(row["favorite"])} for row in rows],
+                    "total": total, "offset": offset, "limit": limit}
+
+    def set_favorite(self, photo_id: str, favorite: bool) -> None:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM photos WHERE id = ? AND active = 1", (photo_id,)).fetchone():
+                raise LookupError("Das Foto ist nicht mehr im Album.")
+            if favorite:
+                db.execute("INSERT OR IGNORE INTO photo_favorites VALUES (?)", (photo_id,))
+            else:
+                db.execute("DELETE FROM photo_favorites WHERE photo_id = ?", (photo_id,))
 
     def slideshow(self) -> dict[str, str | None]:
         with self._connect() as db:
@@ -312,7 +379,10 @@ class Catalogue:
             if pending and pending["delivery_id"] == frame_id:
                 # Also support a matching manual download already in flight at upgrade.
                 photo_id = pending["photo_id"]
-                db.execute("DELETE FROM state WHERE key = ?", (key,))
+                if key == QUEUED_PHOTO_KEY:
+                    cls._set_queue_in(db, cls._queue_in(db)[1:])
+                else:
+                    db.execute("DELETE FROM state WHERE key = ?", (key,))
         if not db.execute("SELECT 1 FROM photos WHERE id = ?", (photo_id,)).fetchone():
             return frame_id
         if issued:

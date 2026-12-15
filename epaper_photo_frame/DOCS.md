@@ -143,12 +143,16 @@ refresh. Browsing the lower preview does not change either photo on the frame.
 
 **Automatisch** selects a photo for the scheduled rotation and holds that
 selection through app restarts and retries until a physical refresh is
-confirmed. To override one refresh, browse to a photo and choose
-**Dieses Foto als Nächstes anzeigen**. **Zurück zu Automatisch** cancels the
-manual choice; a download already in progress cannot be recalled. Automatic
-rotation resumes after a manual choice is displayed. An album sync removes a
-pending photo if it is no longer in either configured album. Previewing and simulation don't
-consume the plan, wake the hardware early, or bypass the night pause.
+confirmed. Under **Fotos**, browse all synced photos, mark favourites, or
+add multiple photos to the queue. Drag rows to change their order or use
+the move buttons. **Dieses Foto als Nächstes anzeigen** places the
+previewed photo at the front without losing the rest of the queue.
+
+Only a confirmed display on the physical frame consumes the queued photo.
+Automatic rotation resumes when the queue is empty. **Zurück zu Automatisch**
+clears the queue; a download already in progress cannot be recalled. An
+album sync removes inactive photos from the queue. Preview and simulation
+do not advance it, wake the frame early, or bypass the night pause.
 
 RESET normally redraws the current photo; it shows a pending manual override
 instead when outside the night pause. The dashboard features do not require

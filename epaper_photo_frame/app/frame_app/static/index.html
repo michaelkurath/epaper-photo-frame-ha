@@ -84,7 +84,20 @@
     .error { color: #ff8b8b !important; }
     @media (max-width: 680px) { .preview, .device-settings { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 480px) { .settings, .schedule-grid { grid-template-columns: minmax(0, 1fr); } }
-  </style>
+    .library-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(135px,1fr)); gap:12px; margin:12px 0; }
+  .library-item { min-width:0; border:1px solid currentColor; border-radius:8px; padding:6px; }
+  .library-item img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; border-radius:4px; }
+  .library-item .label { overflow-wrap:anywhere; margin:6px 0; }
+  .library-item .controls, .library-queue li { display:flex; gap:5px; flex-wrap:wrap; align-items:center; }
+  .library-queue { padding-left:1.6rem; }
+  .library-queue li { margin:.4rem 0; padding:4px; border-radius:6px; outline-offset:2px; }
+  .library-queue li > img { object-fit:cover; width:48px; height:38px; border-radius:4px; }
+  .library-queue li .label { overflow-wrap:anywhere; flex:1 1 95px; }
+  .library-drag { touch-action:none; cursor:grab; }
+  .library-queue .library-drop { outline:2px dashed currentColor; }
+  @media (max-width:480px) { .library-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  .library-open { width:100%; padding:0; display:block; overflow:hidden; }
+</style>
 </head>
 <body>
 <main>
@@ -111,6 +124,24 @@
         </div>
         <p id="photoQueueStatus" class="label" role="status">Wird geladen …</p>
         <p id="manualOverrideControls" hidden><button id="cancelQueuedPhoto" class="secondary compact">Zurück zu Automatisch</button></p>
+      </section>
+      <section class="card" aria-labelledby="libraryQueueTitle">
+        <h2 id="libraryQueueTitle">Warteschlange</h2>
+        <p class="label">Ziehe am Griff oder nutze die Pfeiltasten-Schaltflächen. Ein direkt vorgemerktes Foto hat Vorrang.</p>
+        <ol id="libraryQueueList" class="library-queue" aria-labelledby="libraryQueueTitle"></ol>
+        <p id="libraryQueueEmpty" class="label">Noch keine Fotos eingereiht.</p>
+      </section>
+      <section class="card" aria-labelledby="libraryTitle">
+        <h2 id="libraryTitle">Fotobibliothek</h2>
+        <div class="controls" aria-label="Fotoansicht">
+          <button id="allLibraryPhotos" type="button" class="secondary compact" aria-pressed="true">Alle Fotos</button>
+          <button id="favoriteLibraryPhotos" type="button" class="secondary compact" aria-pressed="false">Favoriten</button>
+          <button id="reloadLibrary" type="button" class="secondary compact">Aktualisieren</button>
+        </div>
+        <p id="librarySummary" class="label"></p>
+        <div id="libraryGrid" class="library-grid"></div>
+        <button id="libraryMore" type="button" class="secondary compact" hidden>Weitere Fotos laden</button>
+        <p id="libraryStatus" class="label" role="status">Wird geladen …</p>
       </section>
       <section class="preview">
         <div class="card">
@@ -503,7 +534,7 @@
     previewFitMode = data.fit_mode;
     setPanelMessage('message', data.photo_count ? 'Bereit' : 'Noch keine Fotos verfügbar.');
     if (!albumBusy) setPanelMessage('albumMessage', 'Bereit');
-    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
+    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true), loadPhotoLibrary(), loadLibraryOrder()]);
   }
   let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
   let previewMapping = null, previewFocus = null, previewScale = null, previewFitMode = null, editingFocus = false;
@@ -793,7 +824,7 @@
       queueBusy = false;
       showPhotoQueue();
       if (failed) showPhotoQueueError();
-      else await refreshPhotoQueue();
+      else await Promise.all([refreshPhotoQueue(), loadLibraryOrder()]);
     }
   }
   byId('queuePhoto').addEventListener('click', () => {
@@ -826,7 +857,7 @@
       const partial = route === 'api/sync' && data.albums.some(album => album.error);
       setPanelMessage(message, partial ?
         'Teilweise synchronisiert. Bei einem Album bleiben die gespeicherten Fotos erhalten.' : success, partial);
-      await Promise.allSettled([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true)]);
+      await Promise.allSettled([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true), loadPhotoLibrary(), loadLibraryOrder()]);
     } catch (error) {
       setPanelMessage(message, error.message, true);
     } finally {
@@ -1117,6 +1148,186 @@
     runControllerCycle();
   });
   byId('stopSimulator').addEventListener('click', stopSimulator);
+  let libraryFavorites = false, libraryOffset = 0, libraryTotal = 0, libraryGeneration = 0;
+  let libraryRows = [], libraryOrder = [], libraryBusy = false, libraryDrag = null;
+  const libraryThumb = id => api('api/photos/' + encodeURIComponent(id) + '/thumbnail.jpg');
+  async function libraryJSON(path, body, method = 'PUT') {
+    const opts = {cache:'no-store'};
+    if (body) Object.assign(opts, {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const response = await fetch(api(path), opts);
+    if (!response.ok) throw Object.assign(new Error('Fotoänderung konnte nicht gespeichert werden.'), {status: response.status});
+    return await response.json();
+  }
+  function libraryButton(text, label, action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'secondary compact'; b.textContent = text;
+    b.setAttribute('aria-label', label);
+    if (action) b.addEventListener('click', action);
+    return b;
+  }
+  function libraryImage(id) {
+    const img = document.createElement('img');
+    img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    img.draggable = false; img.src = libraryThumb(id);
+    return img;
+  }
+  function drawLibrary() {
+    byId('allLibraryPhotos').setAttribute('aria-pressed', String(!libraryFavorites));
+    byId('favoriteLibraryPhotos').setAttribute('aria-pressed', String(libraryFavorites));
+    byId('librarySummary').textContent = libraryTotal
+      ? `${libraryRows.length} von ${libraryTotal} ${libraryFavorites ? 'Favoriten' : 'Fotos'}`
+      : libraryFavorites ? 'Noch keine Favoriten.' : 'Keine Fotos vorhanden.';
+    byId('libraryMore').hidden = libraryOffset >= libraryTotal;
+    const frag = document.createDocumentFragment();
+    for (const [position, photo] of libraryRows.entries()) {
+      const id = photo.photo_id;
+      const card = document.createElement('article'); card.className = 'library-item';
+      const label = document.createElement('p'); label.className = 'label'; label.textContent = 'Foto ' + (position + 1);
+      const controls = document.createElement('div'); controls.className = 'controls';
+      const star = libraryButton(photo.favorite ? '★' : '☆', 'Favorit: ' + id, async () => {
+        if (libraryBusy || star.disabled) return;
+        star.disabled = true;
+        try {
+          await libraryJSON('api/photos/' + encodeURIComponent(id) + '/favorite', {favorite: !photo.favorite});
+          if (libraryFavorites) await loadPhotoLibrary();
+          else if (libraryRows.includes(photo)) {
+            photo.favorite = !photo.favorite;
+            star.textContent = photo.favorite ? '★' : '☆';
+            star.setAttribute('aria-pressed', String(photo.favorite));
+          }
+          setPanelMessage('libraryStatus', 'Favorit gespeichert.');
+        } catch (_) { setPanelMessage('libraryStatus', 'Favorit konnte nicht gespeichert werden.', true); }
+        finally { star.disabled = false; }
+      });
+      star.setAttribute('aria-pressed', String(photo.favorite));
+      const queued = libraryOrder.includes(id);
+      const add = libraryButton(queued ? 'Eingereiht' : '+ Queue', 'Einreihen: ' + id, () => saveLibraryOrder([...libraryOrder, id]));
+      add.disabled = queued;
+      const next = libraryButton('Als Nächstes', 'Als Nächstes anzeigen: ' + id, async () => {
+        if (libraryBusy || queueBusy) return;
+        libraryBusy = true;
+        try { await updatePhotoQueue('PUT', id); }
+        finally { libraryBusy = false; await loadLibraryOrder(); }
+      });
+      const open = libraryButton('', 'Vorschau öffnen: ' + id, async () => {
+        if (libraryBusy || previewNavigating || queueBusy) return;
+        previewNavigating = true;
+        try {
+          await libraryJSON('api/frame/select', {photo_id:id}, 'POST');
+          await refresh();
+          byId('preview').scrollIntoView({block:'start'});
+          byId('editCrop').focus({preventScroll:true});
+        } catch (_) { setPanelMessage('libraryStatus', 'Vorschau konnte nicht geöffnet werden.', true); }
+        finally { previewNavigating = false; showPhotoQueue(); showFocus(); }
+      });
+      open.classList.add('library-open'); open.append(libraryImage(id));
+      controls.append(star, add, next); card.append(open, label, controls);
+      frag.append(card);
+    }
+    byId('libraryGrid').replaceChildren(frag);
+  }
+  function moveLibraryPhoto(id, index) {
+    const order = [...libraryOrder], from = order.indexOf(id);
+    if (from < 0 || index < 0 || index >= order.length || from === index) return;
+    order.splice(from,1); order.splice(index,0,id);
+    return saveLibraryOrder(order, id);
+  }
+  function drawLibraryOrder() {
+    if (libraryDrag) return;
+    const frag = document.createDocumentFragment();
+    libraryOrder.forEach((id, index) => {
+      const row = document.createElement('li'); row.dataset.libraryPhoto = id;
+      const grip = libraryButton('↕', 'Ziehen: ' + id);
+      grip.classList.add('library-drag');
+      grip.addEventListener('pointerdown', e => {
+        if (libraryBusy || e.button !== 0 || libraryDrag) return;
+        grip.setPointerCapture(e.pointerId);
+        libraryDrag = {pointer: e.pointerId, id, row: null};
+      });
+      grip.addEventListener('pointermove', e => {
+        if (libraryDrag?.pointer !== e.pointerId) return;
+        const list = byId('libraryQueueList');
+        const target = document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-library-photo]');
+        libraryDrag.row?.classList.remove('library-drop');
+        libraryDrag.row = target && list.contains(target) ? target : null;
+        libraryDrag.row?.classList.add('library-drop');
+      });
+      const endDrag = (e, commit) => {
+        if (libraryDrag?.pointer !== e.pointerId) return;
+        const target = libraryDrag.row;
+        target?.classList.remove('library-drop');
+        libraryDrag = null;
+        if (commit && target) moveLibraryPhoto(id, libraryOrder.indexOf(target.dataset.libraryPhoto));
+      };
+      grip.addEventListener('pointerup', e => endDrag(e,true));
+      grip.addEventListener('pointercancel', e => endDrag(e,false));
+      grip.addEventListener('lostpointercapture', e => endDrag(e,false));
+      const label = document.createElement('span'); label.className = 'label'; label.textContent = (index+1) + '.';
+      const up = libraryButton('↑','Nach oben: ' + id,()=>moveLibraryPhoto(id,index-1));
+      const down = libraryButton('↓','Nach unten: ' + id,()=>moveLibraryPhoto(id,index+1));
+      up.disabled = index === 0; down.disabled = index === libraryOrder.length-1;
+      const remove = libraryButton('Entfernen','Aus Warteschlange entfernen: ' + id,()=>saveLibraryOrder(libraryOrder.filter(x=>x!==id)));
+      row.append(grip, libraryImage(id), label, up, down, remove); frag.append(row);
+    });
+    byId('libraryQueueList').replaceChildren(frag);
+    byId('libraryQueueEmpty').hidden = libraryOrder.length > 0;
+  }
+  async function loadPhotoLibrary(append = false) {
+    const token = ++libraryGeneration;
+    const offset = append ? libraryOffset : 0;
+    byId('libraryMore').disabled = true;
+    try {
+      const data = await libraryJSON(`api/photos?offset=${offset}&limit=60&favorites_only=${libraryFavorites}`);
+      if (token !== libraryGeneration) return;
+      libraryRows = append ? [...libraryRows, ...data.items] : data.items;
+      libraryOffset = offset + data.items.length;
+      libraryTotal = data.total;
+      drawLibrary();
+      if (byId('libraryStatus').textContent === 'Wird geladen …') setPanelMessage('libraryStatus', '');
+    } catch (_) {
+      if (token === libraryGeneration) setPanelMessage('libraryStatus', 'Fotobibliothek konnte nicht geladen werden.', true);
+    } finally { if (token === libraryGeneration) byId('libraryMore').disabled = false; }
+  }
+  async function loadLibraryOrder() {
+    if (libraryBusy || libraryDrag || document.hidden) return;
+    try {
+      const {photo_ids} = await libraryJSON('api/photo-queue/order');
+      if (libraryBusy || libraryDrag || JSON.stringify(photo_ids) === JSON.stringify(libraryOrder)) return;
+      libraryOrder = photo_ids; drawLibraryOrder(); drawLibrary();
+    } catch (_) { setPanelMessage('libraryStatus', 'Warteschlange konnte nicht geladen werden.', true); }
+  }
+  async function saveLibraryOrder(photoIds, focusId) {
+    if (libraryBusy || queueBusy) return;
+    libraryBusy = true;
+    try {
+      const {photo_ids} = await libraryJSON('api/photo-queue/order', {photo_ids:photoIds,expected_photo_ids:libraryOrder});
+      libraryOrder = photo_ids;
+      drawLibraryOrder(); drawLibrary();
+      if (focusId) [...byId('libraryQueueList').children].find(row => row.dataset.libraryPhoto === focusId)?.querySelector('.library-drag')?.focus();
+      await refreshPhotoQueue();
+      setPanelMessage('libraryStatus', 'Warteschlange gespeichert.');
+    } catch (error) {
+      libraryBusy = false;
+      if (error.status === 409) {
+        await Promise.all([loadLibraryOrder(), refreshPhotoQueue()]);
+        setPanelMessage('libraryStatus', 'Reihenfolge hat sich geändert. Bitte erneut versuchen.', true);
+      } else {
+        setPanelMessage('libraryStatus', 'Warteschlange konnte nicht gespeichert werden.', true);
+      }
+    } finally { libraryBusy = false; }
+  }
+  function switchLibrary(favorites) {
+    if (libraryFavorites === favorites) return;
+    libraryFavorites = favorites; libraryRows = []; libraryOffset = libraryTotal = 0;
+    drawLibrary(); loadPhotoLibrary();
+  }
+  byId('allLibraryPhotos').addEventListener('click', () => switchLibrary(false));
+  byId('favoriteLibraryPhotos').addEventListener('click', () => switchLibrary(true));
+  byId('libraryMore').addEventListener('click', () => loadPhotoLibrary(true));
+  byId('reloadLibrary').addEventListener('click', () => { loadPhotoLibrary(); loadLibraryOrder(); });
+  setInterval(loadLibraryOrder, 30000);
+  document.addEventListener('visibilitychange', loadLibraryOrder);
+  loadPhotoLibrary(); loadLibraryOrder();
   scheduleRequest('GET');
   refreshFrameStatus();
   setInterval(refreshFrameStatus, 30000);

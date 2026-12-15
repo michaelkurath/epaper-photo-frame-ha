@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections import OrderedDict
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 from urllib.parse import urlparse
 from urllib.request import Request
+
+from PIL import Image, ImageOps
 
 from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline, MIN_CROP_SCALE, RENDER_CACHE_VERSION
@@ -42,6 +47,8 @@ class FrameService:
         self.render_dir.mkdir(parents=True, exist_ok=True)
         self._sync_lock = asyncio.Lock()
         self._frame_lock = asyncio.Lock()
+        self._thumbnail_slots = asyncio.Semaphore(3)
+        self._thumbnail_cache: OrderedDict[str, bytes] = OrderedDict()
 
     @staticmethod
     def _cache_key(photo_id: str) -> str:
@@ -189,6 +196,35 @@ class FrameService:
                 continue
         raise GooglePhotosError("Photo could not be downloaded from its albums")
 
+    @staticmethod
+    def _thumbnail_jpeg(original: Path) -> bytes:
+        with Image.open(original) as image:
+            thumbnail = ImageOps.exif_transpose(image)
+            thumbnail.thumbnail((320, 240), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            thumbnail.convert("RGB").save(buffer, format="JPEG", quality=78)
+            return buffer.getvalue()
+
+    async def thumbnail(self, photo_id: str) -> bytes:
+        async with self._thumbnail_slots:
+            photo = self.catalogue.get_photo(photo_id, active_only=True)
+            if photo is None:
+                raise LookupError("Das Foto ist nicht mehr im Album.")
+            if photo_id not in self._thumbnail_cache:
+                original, _, _ = self._paths(photo_id)
+                if original.is_file():
+                    thumbnail = await asyncio.to_thread(self._thumbnail_jpeg, original)
+                else:
+                    with TemporaryDirectory(dir=self.settings.data_dir) as temporary:
+                        image = Path(temporary) / "original"
+                        await self._download(photo, image)
+                        thumbnail = await asyncio.to_thread(self._thumbnail_jpeg, image)
+                self._thumbnail_cache[photo_id] = thumbnail
+            self._thumbnail_cache.move_to_end(photo_id)
+            while len(self._thumbnail_cache) > 128:
+                self._thumbnail_cache.popitem(last=False)
+            return self._thumbnail_cache[photo_id]
+
     async def _ensure_render(self, photo: StoredPhoto) -> tuple[Path, Path]:
         original, png, raw = self._paths(photo.id)
         if not original.exists():
@@ -287,6 +323,15 @@ class FrameService:
             if mode:
                 self.catalogue.set_state("preview_photo_id", photo.id)
             return photo, png, raw
+
+    async def select_preview(self, photo_id: str) -> str:
+        async with self._frame_lock:
+            photo = self.catalogue.get_photo(photo_id, active_only=True)
+            if photo is None:
+                raise LookupError("Das Foto ist nicht mehr im Album.")
+            await self._ensure_render(photo)
+            self.catalogue.set_state("preview_photo_id", photo.id)
+            return photo.id
 
     async def slideshow_preview(self, slot: str, expected_photo_id: str) -> Path:
         async with self._frame_lock:
