@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.16 - 2026-12-17
+
+- Add local family photo upload and administration with an adjustable storage
+  limit, deletion and a revocable, locally generated QR invitation.
+- Mix local photos with existing Google Photos and iCloud albums without
+  changing the controller firmware.
+
 ## 0.6.15 - 2026-12-17
 
 - Read iCloud albums that provide only originals and JPEG thumbnails, and distinguish connection, sharing and formatting problems without exposing links.

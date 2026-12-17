@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
+from frame_app.local_photos import INVITE_KEY, MAX_LIMIT_MIB, MAX_UPLOAD
 from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE
 from frame_app.service import FrameService, AlbumLinkValidationError, public_album_source
 from frame_app.sources.google_photos import GooglePhotosError
@@ -190,7 +191,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.15",
+    version="0.6.16",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -295,6 +296,97 @@ async def save_album_link(
 @app.delete("/api/albums/second")
 async def remove_second_album(current: FrameService = Depends(_service)) -> dict[str, object]:
     return await current.remove_second_album()
+
+
+class LocalLimitOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    limit_mib: int = Field(strict=True, ge=1, le=MAX_LIMIT_MIB)
+
+
+class LocalInviteOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    base_url: str = Field(max_length=300)
+
+
+@app.get("/api/local-photos")
+async def local_photo_status(current: FrameService = Depends(_service)):
+    return JSONResponse(current.local_photo_status(), headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/local-photos")
+async def local_photo_limit(options: LocalLimitOptions, current: FrameService = Depends(_service)):
+    try:
+        return current.set_local_limit(options.limit_mib)
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from None
+
+
+@app.post("/api/local-photos/invite")
+async def local_photo_invite(options: LocalInviteOptions, current: FrameService = Depends(_service)):
+    try:
+        result = current.create_local_invite(options.base_url)
+        return JSONResponse(result, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    except ValueError:
+        raise HTTPException(422, detail="Bitte die lokale Adresse von Home Assistant mit Forma-Port eingeben.") from None
+
+
+@app.delete("/api/local-photos/invite")
+async def local_photo_revoke(current: FrameService = Depends(_service)):
+    current.catalogue.set_state(INVITE_KEY, "")
+    return current.local_photo_status()
+
+
+async def _upload_local_photo(request: Request, current: FrameService, authorization: str | None = None):
+    if current.local_upload_lock.locked():
+        raise HTTPException(429, detail="Ein anderer Upload läuft. Bitte erneut versuchen.")
+    async with current.local_upload_lock:
+        count = 0
+        body = bytearray()
+        async for chunk in request.stream():
+            count += len(chunk)
+            if count > MAX_UPLOAD:
+                raise HTTPException(413, detail="Das Foto darf höchstens 12 MiB gross sein.")
+            body.extend(chunk)
+        try:
+            return await current.save_local_photo(bytes(body), authorization=authorization)
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from None
+        except PermissionError:
+            raise HTTPException(401, detail="Dieser Upload-Link ist nicht mehr gültig.") from None
+        except OverflowError:
+            raise HTTPException(507, detail="Der Fotospeicher ist voll. Bitte Fotos löschen oder das Limit erhöhen.") from None
+        except OSError:
+            raise HTTPException(507, detail="Das Foto konnte nicht auf dem Pi gespeichert werden.") from None
+
+
+@app.post("/api/local-photos", status_code=201)
+async def local_photo_upload(request: Request, current: FrameService = Depends(_service)):
+    return await _upload_local_photo(request, current)
+
+
+@app.delete("/api/local-photos/{photo_id}")
+async def local_photo_delete(photo_id: str, current: FrameService = Depends(_service)):
+    if not await current.delete_local_photo(photo_id):
+        raise HTTPException(404, detail="Dieses Foto ist nicht im lokalen Speicher.")
+    return current.local_photo_status()
+
+
+@app.get("/family-upload", response_class=HTMLResponse, include_in_schema=False)
+async def family_upload_page():
+    # No catalogue or settings are exposed on the family listener.
+    template = Path(__file__).parent / "static" / "family_upload.html"
+    return HTMLResponse(template.read_text(encoding="utf-8"), headers={
+        "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+    })
+
+
+@app.post("/api/family-upload", status_code=201, include_in_schema=False)
+async def family_upload(request: Request, authorization: str | None = Header(default=None),
+                        current: FrameService = Depends(_service)):
+    if not current.authorize_family_upload(authorization):
+        raise HTTPException(401, detail="Dieser Upload-Link ist ungültig oder deaktiviert.")
+    return await _upload_local_photo(request, current, authorization)
 
 
 @app.get("/api/photo-queue")

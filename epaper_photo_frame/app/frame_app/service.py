@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
+import re
+import secrets
+import shutil
+from uuid import uuid4
 from collections import OrderedDict
 from dataclasses import replace
 from io import BytesIO
@@ -16,6 +21,10 @@ from PIL import Image, ImageOps
 
 from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE, RENDER_CACHE_VERSION
+from frame_app.local_photos import (
+    DEFAULT_LIMIT_MIB, INVITE_KEY, LIMIT_KEY, MAX_UPLOAD, MIB, invitation_hash,
+    local_base_url, normalize_photo,
+)
 from frame_app.models import AlbumSnapshot, StoredPhoto
 from frame_app.sources.base import PhotoSource
 from frame_app.sources.google_photos import (
@@ -57,6 +66,11 @@ class FrameService:
         self.catalogue = catalogue
         self.pipeline = pipeline
         self.original_dir = settings.data_dir / "cache" / "original"
+        self.local_dir = settings.data_dir / "local_photos"
+        self.local_dir.mkdir(parents=True, exist_ok=True)
+        self.local_render_dir = settings.data_dir / "cache" / "local_rendered"
+        self.local_render_dir.mkdir(parents=True, exist_ok=True)
+        self.local_upload_lock = asyncio.Lock()
         self.render_dir = settings.data_dir / "cache" / "rendered"
         self.original_dir.mkdir(parents=True, exist_ok=True)
         self.render_dir.mkdir(parents=True, exist_ok=True)
@@ -64,6 +78,75 @@ class FrameService:
         self._frame_lock = asyncio.Lock()
         self._thumbnail_slots = asyncio.Semaphore(3)
         self._thumbnail_cache: OrderedDict[str, bytes] = OrderedDict()
+
+    @staticmethod
+    def _local_id(photo_id: str) -> bool:
+        return bool(re.fullmatch(r"local-[a-f0-9]{32}", photo_id))
+
+    def local_photo_status(self) -> dict:
+        photos = self.catalogue.local_status()
+        limit = int(self.catalogue.get_state(LIMIT_KEY) or DEFAULT_LIMIT_MIB) * MIB
+        return {"enabled": bool(self.catalogue.get_state(INVITE_KEY)), "used_bytes": sum(p["bytes"] for p in photos),
+                "limit_bytes": limit, "max_upload_bytes": MAX_UPLOAD, "photos": photos}
+
+    def set_local_limit(self, limit_mib: int) -> dict:
+        if limit_mib * MIB < self.local_photo_status()["used_bytes"]:
+            raise ValueError("Das Limit liegt unter der aktuellen Belegung. Lösche zuerst Fotos.")
+        self.catalogue.set_state(LIMIT_KEY, str(limit_mib))
+        return self.local_photo_status()
+
+    def authorize_family_upload(self, authorization: str | None) -> bool:
+        saved = self.catalogue.get_state(INVITE_KEY)
+        if not saved or not authorization or not re.fullmatch(r"Bearer [a-zA-Z0-9_-]{43}", authorization):
+            return False
+        return hmac.compare_digest(saved, invitation_hash(authorization[7:]))
+
+    def create_local_invite(self, base_url: str) -> dict:
+        from frame_app.local_qr import qr_data_url
+
+        base_url = local_base_url(base_url)
+        secret = secrets.token_urlsafe(32)
+        url = f"{base_url}/family-upload#token={secret}"
+        qr = qr_data_url(url)
+        self.catalogue.set_state(INVITE_KEY, invitation_hash(secret))
+        return {"url": url, "qr_png_data_url": qr}
+
+    async def save_local_photo(self, data: bytes, *, authorization: str | None = None) -> dict:
+        normalized, width, height = await asyncio.to_thread(normalize_photo, data)
+        async with self._frame_lock:
+            if authorization is not None and not self.authorize_family_upload(authorization):
+                raise PermissionError
+            status = self.local_photo_status()
+            size = len(normalized)
+            if status["used_bytes"] + size > status["limit_bytes"] or len(status["photos"]) >= 1000:
+                raise OverflowError
+            # Reserve disk space for Home Assistant and avoid stranding the host at 100%.
+            if shutil.disk_usage(self.local_dir).free < size + 32 * MIB:
+                raise OverflowError
+            photo_id = "local-" + uuid4().hex
+            target = self.local_dir / f"{photo_id}.jpg"
+            temporary = target.with_suffix(".tmp")
+            try:
+                with temporary.open("xb") as output:
+                    output.write(normalized)
+                temporary.replace(target)
+                self.catalogue.add_local_photo(photo_id, width, height, size)
+            except Exception:
+                temporary.unlink(missing_ok=True)
+                target.unlink(missing_ok=True)
+                raise
+            return next(p for p in self.catalogue.local_status() if p["id"] == photo_id)
+
+    async def delete_local_photo(self, photo_id: str) -> bool:
+        if not self._local_id(photo_id):
+            return False
+        async with self._frame_lock:
+            if not self.catalogue.remove_local_photo(photo_id):
+                return False
+            (self.local_dir / f"{photo_id}.jpg").unlink(missing_ok=True)
+            shutil.rmtree(self.local_render_dir / photo_id, ignore_errors=True)
+            self._thumbnail_cache.pop(photo_id, None)
+            return True
 
     @staticmethod
     def _cache_key(photo_id: str) -> str:
@@ -82,6 +165,10 @@ class FrameService:
             f"{self.settings.smart_unused_percent}:{int(self.settings.dither)}:"
             f"{self.settings.dither_strength}:{focus_key}"
         )
+        if self._local_id(photo_id):
+            folder = self.local_render_dir / photo_id
+            return (self.local_dir / f"{photo_id}.jpg", folder / f"{render_key}.png",
+                    folder / f"{render_key}.raw")
         return (
             self.original_dir / f"{key}.image",
             self.render_dir / f"{render_key}.png",
@@ -264,6 +351,8 @@ class FrameService:
         if not original.exists():
             await self._download(photo, original)
         if not png.exists():
+            if self._local_id(photo.id):
+                png.parent.mkdir(parents=True, exist_ok=True)
             focus = self.catalogue.get_framing(photo.id)
             pipeline = ImagePipeline(
                 self.settings.dimensions,
@@ -277,7 +366,20 @@ class FrameService:
             await asyncio.to_thread(pipeline.render_png, original.read_bytes(), png)
         if not raw.exists():
             await asyncio.to_thread(self.pipeline.png_to_raw, png, raw)
+        if self._local_id(photo.id):
+            # Bound the rendered cache separately from the user-selected originals quota.
+            await asyncio.to_thread(self._trim_local_renders, png, raw)
         return png, raw
+
+    def _trim_local_renders(self, png: Path, raw: Path) -> None:
+        files = [(p, p.stat()) for p in self.local_render_dir.glob("*/*") if p.is_file()]
+        count = sum(stat.st_size for _, stat in files)
+        for path, stat in sorted(files, key=lambda entry: entry[1].st_mtime):
+            if count <= 32 * MIB:
+                break
+            if path not in (png, raw):
+                path.unlink(missing_ok=True)
+                count -= stat.st_size
 
     async def sync(self) -> dict[str, object]:
         async with self._sync_lock:

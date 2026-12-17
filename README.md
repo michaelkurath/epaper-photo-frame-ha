@@ -10,6 +10,8 @@ Add or replace both share links through **Alben** in the Home Assistant sidebar.
 Existing first-album configuration is still used until replaced. The device API
 token stays in the app configuration; never commit the token or a share link.
 
+The 7.3-inch app also supports local uploads without a cloud album, including a revocable QR invitation for family members on the home network.
+
 ## Repository layout
 
 - `epaper_photo_frame/`: installable Home Assistant App
