@@ -219,7 +219,11 @@ inline bool stageImage(const String& baseUrl, const String& token,
       state != ESP_OTA_IMG_NEW || !esp_ota_check_rollback_is_possible()) {
     // Don't boot an update deliberately when trial rollback isn't armed.
     if (esp_ota_set_boot_partition(current) != ESP_OK) {
-      Serial.println("OTA boot-slot restore failed; USB recovery recommended.");
+      Serial.println("OTA boot-slot restore failed; USB recovery required.");
+      Serial.flush();
+      // A timer wake is a reboot too. Stay in the deliberate USB
+      // maintenance session rather than booting a slot of unknown state.
+      for (;;) delay(1000);
     }
     return false;
   }
