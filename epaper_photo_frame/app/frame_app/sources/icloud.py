@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from http.client import HTTPException
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -16,6 +16,27 @@ from frame_app.sources.google_photos import _allowed_https_url
 
 class ICloudPhotosError(RuntimeError):
     """A public iCloud album could not be read safely."""
+
+    def __init__(self, message: str, *, reason: str = "response") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+    @classmethod
+    def from_http(cls, status: int) -> ICloudPhotosError:
+        if status in {401, 403, 404, 410}:
+            return cls("iCloud denied or could not find the requested album", reason="access")
+        if status == 429 or status >= 500:
+            return cls("iCloud is temporarily unavailable", reason="unavailable")
+        return cls("Unexpected status from iCloud")
+
+    @classmethod
+    def from_transport(cls, exc: Exception) -> ICloudPhotosError:
+        cause = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(cause, TimeoutError):
+            return cls("iCloud request timed out", reason="timeout")
+        if isinstance(exc, (OSError, HTTPException)):
+            return cls("iCloud request failed", reason="network")
+        return cls("iCloud returned invalid album data")
 
 
 class _OnlyAppleImages(HTTPRedirectHandler):
@@ -100,7 +121,7 @@ class ICloudPublicAlbum:
             except HTTPError as exc:
                 with exc:
                     if exc.code != 330:
-                        raise ICloudPhotosError("iCloud album could not be read") from None
+                        raise ICloudPhotosError.from_http(exc.code) from None
                     new_host = (exc.headers.get("X-Apple-MMe-Host")
                                 or self._decode(exc).get("X-Apple-MMe-Host"))
                 if (not isinstance(new_host, str) or not self._partition.fullmatch(new_host)
@@ -188,13 +209,13 @@ class ICloudPublicAlbum:
                         # Don't silently replace a previously complete snapshot with a partial one.
                         raise ICloudPhotosError("Incomplete iCloud image URLs")
             if not images:
-                raise ICloudPhotosError("The iCloud album contains no readable photos")
+                raise ICloudPhotosError("The iCloud album contains no readable photos", reason="empty")
             title = stream.get("streamName")
             return AlbumSnapshot(f"icloud:{self.token}",
                                  title.strip()[:200] if isinstance(title, str) and title.strip()
                                  else "iCloud Fotos", tuple(images))
         except (OSError, HTTPException, ValueError) as exc:
-            raise ICloudPhotosError("iCloud album could not be read") from exc
+            raise ICloudPhotosError.from_transport(exc) from None
 
     async def fetch(self) -> AlbumSnapshot:
         return await asyncio.to_thread(self._fetch_sync)
