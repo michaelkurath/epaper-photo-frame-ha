@@ -1,6 +1,6 @@
 FROM ghcr.io/home-assistant/base:3.24
 
-ARG BUILD_VERSION=0.6.13
+ARG BUILD_VERSION=0.6.14
 ARG BUILD_ARCH
 
 COPY requirements.txt /tmp/requirements.txt
@@ -23,6 +23,6 @@ LABEL \
   io.hass.type="app" \
   io.hass.arch="${BUILD_ARCH}" \
   org.opencontainers.image.title="Home Assistant App: ePaper Photo Frame" \
-  org.opencontainers.image.description="Google Photos to Spectra 6 photo-frame service" \
+  org.opencontainers.image.description="Shared albums to Spectra 6 photo-frame service" \
   org.opencontainers.image.source="https://github.com/michaelkurath/epaper-photo-frame-ha" \
   org.opencontainers.image.licenses="MIT"

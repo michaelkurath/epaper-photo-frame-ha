@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request
 
@@ -20,6 +21,10 @@ from frame_app.sources.base import PhotoSource
 from frame_app.sources.google_photos import (
     GooglePhotosError, GooglePhotosPublicAlbum, is_google_image_url, open_google_image,
 )
+from frame_app.sources.icloud_cloudkit import ICloudCloudKitAlbum
+from frame_app.sources.icloud import (
+    ICloudPhotosError, ICloudPublicAlbum, is_icloud_image_url, open_icloud_image,
+)
 from frame_app.storage import (
     Catalogue, DISPLAYED_PHOTO_KEY, FIRST_ALBUM_URL_KEY, SECOND_ALBUM_URL_KEY,
 )
@@ -27,6 +32,16 @@ from frame_app.storage import (
 
 class AlbumLinkValidationError(ValueError):
     """A safe, user-facing validation error for an album link."""
+
+
+def public_album_source(url: str) -> PhotoSource | None:
+    if ICloudCloudKitAlbum.is_share_url(url):
+        return ICloudCloudKitAlbum(url)
+    if ICloudPublicAlbum.is_share_url(url):
+        return ICloudPublicAlbum(url)
+    if GooglePhotosPublicAlbum.is_share_url(url):
+        return GooglePhotosPublicAlbum(url)
+    return None
 
 
 class FrameService:
@@ -156,6 +171,8 @@ class FrameService:
 
     @staticmethod
     def _download_url(source_url: str) -> str:
+        if is_icloud_image_url(source_url):
+            return source_url  # The signed Apple URL must be kept byte for byte.
         parsed = urlparse(source_url)
         if not is_google_image_url(source_url):
             raise ValueError("Image host is not allowed")
@@ -168,7 +185,8 @@ class FrameService:
         )
         temporary = destination.with_suffix(".tmp")
         try:
-            with open_google_image(request, timeout=45) as response:
+            opener = open_icloud_image if is_icloud_image_url(source_url) else open_google_image
+            with opener(request, timeout=45) as response:
                 content_type = response.headers.get("content-type", "")
                 if not content_type.startswith("image/"):
                     raise ValueError("Photo download did not return an image")
@@ -188,12 +206,28 @@ class FrameService:
 
     async def _download(self, photo: StoredPhoto, destination: Path) -> None:
         urls = self.catalogue.photo_urls(photo.id) or (photo.source_url,)
+        refresh_icloud = False
         for url in urls:
             try:
                 await asyncio.to_thread(self._download_sync, url, destination)
                 return
-            except (OSError, ValueError, GooglePhotosError):
+            except HTTPError as exc:
+                exc.close()
+                refresh_icloud |= is_icloud_image_url(url) and exc.code in {401, 403, 404, 410}
+            except (OSError, ValueError, GooglePhotosError, ICloudPhotosError):
                 continue
+        if refresh_icloud:
+            # Apple's signed URLs can expire between scheduled synchronizations.
+            try:
+                await self.sync()
+                for url in self.catalogue.photo_urls(photo.id):
+                    if url not in urls and is_icloud_image_url(url):
+                        await asyncio.to_thread(self._download_sync, url, destination)
+                        return
+            except HTTPError as exc:
+                exc.close()
+            except (OSError, ValueError, GooglePhotosError, ICloudPhotosError):
+                pass
         raise GooglePhotosError("Photo could not be downloaded from its albums")
 
     @staticmethod
@@ -255,7 +289,10 @@ class FrameService:
 
             async def fetch(slot: int) -> AlbumSnapshot:
                 legacy = self.source if slot == 1 and not first_override else None
-                return await self._read_album(legacy or GooglePhotosPublicAlbum(urls[slot] or ""))
+                source = legacy or public_album_source(urls[slot] or "")
+                if source is None:
+                    raise AlbumLinkValidationError("Unbekannter Albumlink.")
+                return await self._read_album(source)
 
             slots = tuple(slot for slot, url in urls.items() if url)
             if not slots:
@@ -284,8 +321,11 @@ class FrameService:
 
     async def save_album_link(self, slot: Literal[1, 2], url: str) -> dict[str, object]:
         url = url.strip()
-        if len(url) > 2048 or not GooglePhotosPublicAlbum.is_share_url(url):
-            raise AlbumLinkValidationError("Bitte einen HTTPS-Freigabelink von Google Fotos eingeben.")
+        source = public_album_source(url) if len(url) <= 2048 else None
+        if source is None:
+            raise AlbumLinkValidationError(
+                "Bitte einen Google-Fotos-Link oder einen iCloud-Link eines öffentlich geteilten Albums eingeben."
+            )
         async with self._sync_lock:
             if slot == 1:
                 other_url = self.catalogue.get_state(SECOND_ALBUM_URL_KEY)
@@ -296,7 +336,7 @@ class FrameService:
             duplicate = "Dieses Album ist bereits im anderen Feld eingerichtet."
             if url == other_url:
                 raise AlbumLinkValidationError(duplicate)
-            snapshot = await self._read_album(GooglePhotosPublicAlbum(url))
+            snapshot = await self._read_album(source)
             if other_url and snapshot.id == other_album_id:
                 raise AlbumLinkValidationError(duplicate)
             # Link and valid snapshot must be committed in the same transaction.
