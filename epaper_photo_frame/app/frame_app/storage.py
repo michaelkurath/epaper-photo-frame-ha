@@ -19,6 +19,15 @@ FIRST_ALBUM_URL_KEY = "first_album_url"
 SECOND_ALBUM_URL_KEY = "second_album_url"
 
 
+# Provider timestamps can use milliseconds or microseconds; uploads use UNIX
+# seconds. Compare the same time unit without rewriting saved catalogue data.
+PHOTO_DATE = """CASE
+    WHEN created_at >= 100000000000000 THEN created_at / 1000000.0
+    WHEN created_at >= 100000000000 THEN created_at / 1000.0
+    ELSE COALESCE(created_at, discovered_at)
+END"""
+
+
 class Catalogue:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -47,6 +56,7 @@ class Catalogue:
                     shown_count INTEGER NOT NULL DEFAULT 0,
                     last_shown_at INTEGER
                 );
+                CREATE TABLE IF NOT EXISTS local_photos (id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS photo_favorites (photo_id TEXT PRIMARY KEY);
                 CREATE TABLE IF NOT EXISTS state (
                     key TEXT PRIMARY KEY,
@@ -176,16 +186,49 @@ class Catalogue:
 
     @classmethod
     def _reconcile_album_membership(cls, db: sqlite3.Connection) -> None:
-        db.execute("""UPDATE photos SET active = EXISTS (
+        db.execute("""UPDATE photos SET active = (EXISTS (
                           SELECT 1 FROM album_membership AS m WHERE m.photo_id = photos.id
-                      )""")
+                      ) OR EXISTS (SELECT 1 FROM local_photos WHERE id = photos.id))""")
         db.execute("""UPDATE photos SET source_url = (
                           SELECT m.source_url FROM album_membership AS m
                           WHERE m.photo_id = photos.id ORDER BY m.slot LIMIT 1
-                      ) WHERE active = 1""")
+                      ) WHERE active = 1 AND NOT EXISTS (SELECT 1 FROM local_photos WHERE id = photos.id)""")
         cls._set_queue_in(db, cls._queue_in(db))
         if cls._pending_in(db, AUTO_PHOTO_KEY) is None:
             db.execute("DELETE FROM state WHERE key = ?", (AUTO_PHOTO_KEY,))
+
+    def local_status(self) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT p.id, p.width, p.height, p.created_at, l.bytes
+                FROM local_photos l JOIN photos p ON l.id = p.id
+                ORDER BY p.created_at DESC, p.id
+            """)]
+
+    def add_local_photo(self, photo_id: str, width: int, height: int, size: int) -> None:
+        now = int(time.time())
+        with self._connect() as db:
+            db.execute("""
+                INSERT INTO photos (id, source_url, width, height, created_at, discovered_at, last_seen_at)
+                VALUES (?, '', ?, ?, ?, ?, ?)
+            """, (photo_id, width, height, now, now, now))
+            db.execute("INSERT INTO local_photos VALUES (?, ?)", (photo_id, size))
+
+    def remove_local_photo(self, photo_id: str) -> bool:
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("DELETE FROM local_photos WHERE id = ?", (photo_id,)).rowcount:
+                return False
+            db.execute("DELETE FROM photos WHERE id = ?", (photo_id,))
+            db.execute("DELETE FROM photo_favorites WHERE photo_id = ?", (photo_id,))
+            db.execute("DELETE FROM photo_deliveries WHERE photo_id = ?", (photo_id,))
+            db.execute("DELETE FROM state WHERE value = ? AND key IN (?, ?, ?, ?)",
+                       (photo_id, DISPLAYED_PHOTO_KEY, "current_photo_id", "preview_photo_id",
+                        "simulator_photo_id"))
+            db.execute("DELETE FROM state WHERE key IN (?, ?)",
+                       (f"focus:{photo_id}", f"framing:{photo_id}"))
+            self._reconcile_album_membership(db)
+            return True
 
     def remove_second_album(self) -> None:
         with self._connect() as db:
@@ -559,9 +602,9 @@ class Catalogue:
     def preview_photo(self) -> StoredPhoto | None:
         with self._connect() as db:
             row = db.execute(
-                """
+                f"""
                 SELECT * FROM photos WHERE active = 1
-                ORDER BY shown_count ASC, COALESCE(created_at, discovered_at) DESC
+                ORDER BY shown_count ASC, {PHOTO_DATE} DESC
                 LIMIT 1
                 """
             ).fetchone()
@@ -575,10 +618,10 @@ class Catalogue:
     @classmethod
     def _choose_next_in(cls, db: sqlite3.Connection, current_id: str | None) -> StoredPhoto | None:
         unseen = db.execute(
-                """
+                f"""
                 SELECT * FROM photos
                 WHERE active = 1 AND shown_count = 0 AND id != COALESCE(?, '')
-                ORDER BY COALESCE(created_at, discovered_at) DESC, id
+                ORDER BY {PHOTO_DATE} DESC, id
                 LIMIT 1
                 """,
                 (current_id,),
@@ -599,8 +642,8 @@ class Catalogue:
 
     def browse_photo(self, cursor: str | None, mode: str) -> StoredPhoto | None:
         with self._connect() as db:
-            rows = db.execute("""SELECT * FROM photos WHERE active = 1
-                                 ORDER BY COALESCE(created_at, discovered_at) DESC, id""").fetchall()
+            rows = db.execute(f"""SELECT * FROM photos WHERE active = 1
+                                 ORDER BY {PHOTO_DATE} DESC, id""").fetchall()
         if not rows:
             return None
         index = next((i for i, row in enumerate(rows) if row["id"] == cursor), None)

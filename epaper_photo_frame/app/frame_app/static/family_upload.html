@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>Forma · Foto hochladen</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui,sans-serif; background: #172029; color: #f6f4ee; }
+  main { max-width: 32rem; margin: 12vh auto 2rem; padding: 1rem; }
+  section { background: #253441; border-radius: 14px; padding: 1.25rem; }
+  input { max-width: 100%; }
+  input,button { font: inherit; display: block; margin: 1rem 0; }
+  button { min-height: 44px; border: 0; background: #ffcc33; color: #172029; padding: .65rem 1rem; border-radius: 8px; font-weight: 650; }
+  button:disabled { opacity:.55; }
+  .error { color: #ffb5b5; }
+</style>
+</head>
+<body>
+<main><section>
+<h1>Fotos für den Familienrahmen</h1>
+<p>Wähle im Heim-WLAN die Fotos aus, die auf dem Rahmen erscheinen sollen. Sie werden erst gesendet, wenn du auf «Hochladen» tippst.</p>
+<form id="familyForm">
+<label for="familyFiles">Fotos auswählen (JPEG, PNG, WebP oder iPhone-HEIC)</label>
+<input id="familyFiles" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple required>
+<button id="familySend" type="submit" disabled>Hochladen</button>
+</form>
+<p id="familyStatus" role="status" aria-live="polite"></p>
+<noscript>Der Upload benötigt JavaScript.</noscript>
+</section></main>
+<script>
+(() => {
+  let pass = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (!pass || !/^[a-zA-Z0-9_-]{32,256}$/.test(pass)) pass = null;
+  if (location.hash) {
+    try { history.replaceState(null, '', location.pathname); } catch (_) { /* Browser may disallow it. */ }
+  }
+  const status = document.getElementById('familyStatus');
+  const form = document.getElementById('familyForm');
+  const files = document.getElementById('familyFiles');
+  const send = document.getElementById('familySend');
+  const note = (message, error = false) => {
+    status.textContent = message;
+    status.classList.toggle('error',error);
+  };
+  const maxInputBytes = 12 * 1024 * 1024;
+  const unsupported = 'Dieser Browser kann das HEIC-Foto nicht öffnen. Wähle eine JPEG-Kopie oder versuche es mit Safari auf dem iPhone.';
+  async function prepareImage(file) {
+    if (file.size > maxInputBytes) throw new Error('Das Foto ist grösser als 12 MiB. Wähle eine kleinere Kopie.');
+    const type = (file.type || '').toLowerCase();
+    if (['image/jpeg','image/png','image/webp'].includes(type)) return {body:file,type};
+    const ext = /\.([^.]+)$/.exec(file.name.toLowerCase())?.[1];
+    if (!type || type === 'application/octet-stream') {
+      const extensionMime = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
+      if (Object.hasOwn(extensionMime,ext)) return {body:file,type:extensionMime[ext]};
+    }
+    const isHeif = /^image\/hei[cf](?:-sequence)?$/.test(type) || ext === 'heic' || ext === 'heif';
+    if (!isHeif) throw new Error('Wähle ein JPEG-, PNG-, WebP- oder HEIC-Foto.');
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    let timeout, canvas;
+    try {
+      await new Promise((resolve,reject) => {
+        image.onload = resolve;
+        image.onerror = () => reject(new Error(unsupported));
+        timeout = setTimeout(() => reject(new Error(unsupported)), 15000);
+        image.src = url;
+      });
+      const width = image.naturalWidth, height = image.naturalHeight;
+      if (!width || !height) throw new Error(unsupported);
+      if (width * height > 30000000) throw new Error('Das HEIC-Foto hat mehr als 30 Megapixel. Wähle eine kleinere Kopie.');
+      const scale = Math.min(1,2560/Math.max(width,height));
+      canvas = document.createElement('canvas');
+      canvas.width = Math.max(1,Math.round(width*scale));
+      canvas.height = Math.max(1,Math.round(height*scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error(unsupported);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(image,0,0,canvas.width,canvas.height);
+      const jpeg = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',0.9));
+      if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error(unsupported);
+      if (jpeg.size > maxInputBytes) throw new Error('Das konvertierte Foto ist zu gross. Wähle eine kleinere Kopie.');
+      return {body:jpeg,type:'image/jpeg'};
+    } finally {
+      clearTimeout(timeout);
+      image.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      if (canvas) canvas.width = canvas.height = 0;
+    }
+  }
+  if (!pass) {
+    files.disabled = true;
+    note('Kein gültiger Upload-Link. Scanne den aktuellen QR-Code für den Familien-Upload.', true);
+    return;
+  }
+  files.addEventListener('change', () => { send.disabled = !files.files.length; });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!pass || send.disabled) return;
+    const batch = Array.from(files.files);
+    files.disabled = send.disabled = true;
+    form.setAttribute('aria-busy','true');
+    let saved = 0, failure = '';
+    try {
+      for (const file of batch) {
+        note(`Foto ${saved+1} von ${batch.length} wird vorbereitet …`);
+        const photo = await prepareImage(file);
+        note(`Foto ${saved+1} von ${batch.length} wird hochgeladen …`);
+        const response = await fetch('/api/family-upload', {
+          method:'POST', cache:'no-store', credentials:'omit', redirect:'error',
+          headers:{Authorization:'Bearer ' + pass,'Content-Type':photo.type},
+          body:photo.body
+        });
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            pass = null;
+            throw new Error('Upload-Link nicht gültig. Scanne den aktuellen QR-Code erneut.');
+          }
+          const body = await response.json().catch(() => ({}));
+          throw new Error(typeof body.detail === 'string' ? body.detail : `Upload nicht möglich (HTTP ${response.status}).`);
+        }
+        saved++;
+      }
+    } catch (error) {
+      failure = error instanceof TypeError ? 'Keine Verbindung. Bist du im Heim-WLAN?' : error.message;
+    } finally {
+      note(`${saved} von ${batch.length} Foto(s) gespeichert.${failure ? ' ' + failure : ''}`, Boolean(failure));
+      files.value = '';
+      files.disabled = !pass; send.disabled = true;
+      form.removeAttribute('aria-busy');
+    }
+  });
+})();
+</script>
+</body>
+</html>

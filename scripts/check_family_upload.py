@@ -1,0 +1,85 @@
+"""Integration test of the primary container's ingress and upload boundaries."""
+import base64
+import json
+import subprocess
+from io import BytesIO
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
+from urllib.request import Request, urlopen
+
+from PIL import Image
+
+CONTAINER = "epaper-photo-frame-ha-ci"
+LAN = "http://127.0.0.1:18080"
+
+# Requests inside the container to the loopback API stand in for authorized
+# ingress. Family requests below travel through the real Nginx LAN listener.
+def admin(path, method="GET", payload=None):
+    script = """
+import json,sys
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+path, method, payload = sys.argv[1:]
+req = Request("http://127.0.0.1:8000"+path,
+              None if payload == "null" else payload.encode(),
+              {"Content-Type": "application/json"}, method=method)
+try:
+    with urlopen(req, timeout=15) as r: print(json.dumps([r.status, r.read().decode()]))
+except HTTPError as e:
+    with e: print(json.dumps([e.code, e.read().decode()]))
+"""
+    status, raw = json.loads(subprocess.check_output([
+        "docker", "exec", CONTAINER, "/opt/venv/bin/python", "-c",
+        script, path, method, json.dumps(payload),
+    ], text=True))
+    return status, json.loads(raw) if raw else None
+
+
+def lan(path, method="GET", body=None, token=None):
+    headers = {"Content-Type": "image/png"} if body else {}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        with urlopen(Request(LAN + path, body, headers, method=method), timeout=15) as r:
+            return r.status, r.read()
+    except HTTPError as e:
+        with e:
+            return e.code, e.read()
+
+
+def sample(color):
+    buffer = BytesIO()
+    Image.new("RGB", (500, 300), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+assert lan("/family-upload")[0] == 200
+assert lan("/api/local-photos")[0] == 404
+assert lan("/api/local-photos/invite", "POST")[0] == 404
+assert lan("/api/family-upload", "POST", sample("orange"))[0] in {401, 403, 404}
+
+code, link = admin("/api/local-photos/invite", "POST", {"base_url": "http://192.168.1.55:8080"})
+assert code in {200, 201}, (code, link)
+parsed = urlparse(link["url"])
+assert parsed.path == "/family-upload" and not parsed.query
+token = parse_qs(parsed.fragment)["token"][0]
+with Image.open(BytesIO(base64.b64decode(link["qr_png_data_url"].split(",", 1)[1], validate=True))) as im:
+    assert im.format == "PNG"
+assert lan("/api/family-upload", "POST", sample("orange"), "synthetic-ee04-token-for-ci")[0] in {401, 403}
+code, raw = lan("/api/family-upload", "POST", sample("orange"), token)
+assert code in {200, 201}, (code, raw[:300])
+uploaded = json.loads(raw)
+assert lan("/api/device/config", token=token)[0] == 401
+assert lan("/api/local-photos/" + uploaded["id"], "DELETE", token=token)[0] == 404
+
+code, state = admin("/api/local-photos")
+assert code == 200 and state["used_bytes"] > 0
+assert uploaded["id"] in [x["id"] for x in state["photos"]]
+assert token not in json.dumps(state)
+code, _ = admin("/api/local-photos/" + uploaded["id"], "DELETE")
+assert code in {200, 204}, code
+code, state = admin("/api/local-photos")
+assert code == 200 and state["used_bytes"] == 0 and not state["photos"]
+assert admin("/api/local-photos/invite", "DELETE")[0] in {200, 204}
+assert lan("/api/family-upload", "POST", sample("blue"), token)[0] in {401, 403, 404}
+print("Nginx: public family upload only; real QR, token isolation, upload, deletion and revocation passed.")

@@ -35,6 +35,7 @@ The App directly installs or uses these components:
 | FastAPI | HTTP API framework | MIT | <https://github.com/fastapi/fastapi> |
 | Pillow | image processing | MIT-CMU | <https://github.com/python-pillow/Pillow> |
 | Uvicorn | ASGI server | BSD-3-Clause | <https://github.com/encode/uvicorn> |
+| qrcode | Offline invitation QR encoding | BSD-3-Clause | <https://github.com/lincolnloop/python-qrcode> |
 | OpenCV | local face detection | Apache-2.0; bundled cascade as noted above | <https://github.com/opencv/opencv> |
 | NGINX | ingress and API reverse proxy | BSD-2-Clause | <https://github.com/nginx/nginx> |
 | Home Assistant base image | App container base | multiple licenses; see upstream image | <https://github.com/home-assistant/docker-base> |

@@ -49,3 +49,5 @@ docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${companion_container}"
   /opt/venv/bin/python - /data ee02 blue white < "${project_root}/scripts/seed_frame_fixture.py"
 
 python "${project_root}/scripts/check_two_frames.py"
+
+python "${project_root}/scripts/check_family_upload.py"

@@ -1,5 +1,5 @@
 name: "ePaper Photo Frame"
-version: "0.6.15"
+version: "0.6.16"
 slug: "epaper_photo_frame"
 description: >-
   Google Photos or iCloud Shared Album, Spectra 6 image processing, and a local device API for
@@ -18,7 +18,7 @@ watchdog: "http://[HOST]:[PORT:8099]/health"
 ports:
   8080/tcp: 8080
 ports_description:
-  8080/tcp: "Token-protected API for the ePaper controller"
+  8080/tcp: "Token-protected ePaper controller API and optional family upload"
 options:
   album_url: null
   api_token: null

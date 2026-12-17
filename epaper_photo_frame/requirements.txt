@@ -1,3 +1,4 @@
 fastapi~=0.141.1
 Pillow~=12.3.0
 uvicorn~=0.52.4
+qrcode==8.2

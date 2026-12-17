@@ -101,6 +101,35 @@ panel.
 - **Tests** contains the controller simulator. Navigating away stops automatic
   test cycles after any in-flight cycle finishes.
 
+## Private family photo uploads
+
+**Lokaler Speicher** keeps uploaded photos on this Home Assistant host, separate
+from the iCloud and Google Photos albums. The photo library, queue and display
+can use all three sources. With no cloud link configured, local photos work on
+their own. ESP32 firmware is unchanged.
+
+1. Open Forma inside Home Assistant. In **Lokaler Speicher**, choose your
+   storage limit (default 256 MiB) or upload photos there as the administrator.
+2. For family uploads, enter the frame's LAN base address, for example
+   `http://homeassistant.local:8080` or your Home Assistant private IPv4 address
+   and the configured controller port. Generate the QR code. On the home Wi-Fi,
+   scan it, select a photo, then tap upload. No Home Assistant login is needed
+   for this narrow upload-only page.
+3. Keep the QR code in the family. Anyone who has it and can reach the local
+   upload endpoint can add a photo, but cannot list, read, remove or manage
+   photos or change Home Assistant settings. Rotating the invitation invalidates
+   the old QR code. Revoking it stops family uploads until you invite again.
+4. The **Lokaler Speicher** section shows usage and lets the administrator
+   remove local photos. Deletion removes them from the rotation and queue
+   without touching iCloud or Google Photos. A physical ePaper image does not
+   vanish immediately: it remains until the frame displays another image.
+
+Use this only on a trusted local network. Do not forward the controller port
+from your router, put it behind a public proxy, or post the QR code publicly.
+No external service sees the QR payload. With plain HTTP, the invite secret
+and photos are not encrypted on the local network. Turn off the invite when
+not needed. Standard Home Assistant backups may include the local photo data.
+
 ## Schedule on the dashboard
 
 Under **Einstellungen**, **Zeitplan** sets the photo update interval

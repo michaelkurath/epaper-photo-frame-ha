@@ -13,7 +13,7 @@
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
-    .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 6px; margin-bottom: 18px; background: #1c2933; border-radius: 12px; }
+    .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 6px; margin-bottom: 18px; background: #1c2933; border-radius: 12px; }
     .tabs button { min-height: 44px; min-width: 0; padding: 8px 4px; color: #f6f4ee; background: transparent; font-size: .9rem; }
     .tabs button:hover { background: #314453; }
     .tabs button[aria-selected="true"] { background: #ffcc33; color: #172029; }
@@ -106,6 +106,7 @@
   <div class="tabs" role="tablist" aria-label="Fotorahmen-Navigation">
     <button id="tab-photos" type="button" role="tab" aria-controls="panel-photos" aria-selected="true">Fotos</button>
     <button id="tab-albums" type="button" role="tab" aria-controls="panel-albums" aria-selected="false" tabindex="-1">Alben</button>
+    <button id="tab-local" type="button" role="tab" aria-controls="panel-local" aria-selected="false" tabindex="-1">Lokal</button>
     <button id="tab-settings" type="button" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Einstellungen</button>
     <button id="tab-tests" type="button" role="tab" aria-controls="panel-tests" aria-selected="false" tabindex="-1">Tests</button>
   </div>
@@ -238,6 +239,54 @@
         </div>
         <p><button type="button" id="sync">Jetzt synchronisieren</button></p>
         <p class="label panel-message" id="albumMessage" role="status">Albumstatus wird geladen …</p>
+      </section>
+    </div>
+  </div>
+  <div id="panel-local" class="tab-panel" role="tabpanel" aria-labelledby="tab-local" tabindex="0" hidden>
+    <div class="panel-stack">
+      <section class="card">
+        <h2>Lokaler Fotospeicher</h2>
+        <p class="label">Diese Fotos liegen auf dem Home-Assistant-Gerät und ergänzen die iCloud- und Google-Alben.</p>
+        <p id="localUsage">Speicher wird geladen …</p>
+        <form id="localLimitForm" class="controls">
+          <label for="localLimit">Speicherlimit (MiB)</label>
+          <input id="localLimit" type="number" required min="1" step="1">
+          <button type="submit">Limit speichern</button>
+        </form>
+        <form id="localUploadForm" class="controls">
+          <label for="localFiles">Fotos auswählen</label>
+          <input id="localFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple required>
+          <button type="submit">Fotos hochladen</button>
+        </form>
+        <p id="localStatus" class="label" role="status"></p>
+      </section>
+      <section class="card">
+        <h2>Familien-Upload</h2>
+        <p class="label">Nur im vertrauten Heim-WLAN verwenden. Den Port nicht im Router freigeben. Wer den Link hat, darf Fotos hinzufügen, aber keine Fotos lesen oder löschen.</p>
+        <form id="localInviteForm">
+          <label for="localBase">Adresse des Upload-Zugangs im Heimnetz</label>
+          <input id="localBase" type="url" inputmode="url" placeholder="http://homeassistant.local:8080" required autocomplete="off" spellcheck="false">
+          <div class="controls">
+            <button id="localInvite" type="submit">QR-Code erstellen</button>
+            <button id="localRevoke" type="button" class="secondary" hidden>Upload-Zugang widerrufen</button>
+          </div>
+        </form>
+        <p id="localInviteStatus" class="label" role="status"></p>
+        <div id="localInviteResult" hidden>
+          <img id="localQR" alt="QR-Code für den Familien-Upload" width="210" height="210">
+          <label for="localLink">Upload-Link kopieren</label>
+          <input id="localLink" type="text" readonly autocomplete="off" spellcheck="false">
+        </div>
+      </section>
+      <section class="card">
+        <h2>Lokale Fotos verwalten</h2>
+        <p class="label">Die normale Fotoansicht bietet auch Favoriten, Ausschnitt und Warteschlange.</p>
+        <div id="localGrid" class="grid"></div>
+        <p id="localPageInfo" class="label"></p>
+        <div class="controls">
+          <button id="localEarlier" class="secondary" type="button" disabled>Zurück</button>
+          <button id="localLater" class="secondary" type="button" disabled>Weitere Fotos</button>
+        </div>
       </section>
     </div>
   </div>
@@ -387,6 +436,7 @@
       byId(tab.getAttribute('aria-controls')).hidden = !active;
     }
     selected.focus();
+    if (selected.id === 'tab-local') reloadLocal().catch(reportLocalError);
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab));
@@ -1366,6 +1416,149 @@
     for (const message of ['message', 'albumMessage', 'displayMessage'])
       setPanelMessage(message, error.message, true);
   });
+
+  let localState = null, localPage = 0, localBusy = false, localRead = 0;
+  const localPageSize = 24;
+  const localMiB = bytes => (bytes / (1024 * 1024)).toLocaleString('de-CH', {maximumFractionDigits: 1});
+  const reportLocalError = error => setPanelMessage('localStatus', error.message, true);
+
+  async function localRequest(path = '', method = 'GET', content = null, type = 'application/json') {
+    const options = {method, cache:'no-store'};
+    if (content !== null) {
+      options.headers = {'Content-Type':type};
+      options.body = type === 'application/json' ? JSON.stringify(content) : content;
+    }
+    const result = await fetch(api('api/local-photos' + path), options);
+    if (!result.ok) throw new Error(await responseError(result, 'Aktion nicht möglich.'));
+    return result.status === 204 ? null : result.json();
+  }
+
+  function clearLocalInvite() {
+    byId('localInviteResult').hidden = true;
+    byId('localQR').removeAttribute('src');
+    byId('localLink').value = '';
+  }
+
+  function renderLocalPhotos() {
+    const photos = localState?.photos || [];
+    const total = Math.max(1, Math.ceil(photos.length/localPageSize));
+    localPage = Math.max(0, Math.min(localPage,total-1));
+    byId('localPageInfo').textContent = photos.length ? `${photos.length} Fotos · Seite ${localPage + 1} von ${total}` : 'Noch keine lokalen Fotos.';
+    byId('localEarlier').disabled = localBusy || localPage === 0;
+    byId('localLater').disabled = localBusy || localPage === total - 1;
+    const grid = byId('localGrid');
+    grid.replaceChildren();
+    for (const item of photos.slice(localPage*localPageSize,(localPage+1)*localPageSize)) {
+      const card = document.createElement('article'); card.className = 'library-item';
+      const image = document.createElement('img');
+      image.src = api(`api/photos/${encodeURIComponent(item.id)}/thumbnail.jpg`);
+      image.alt = 'Lokal gespeichertes Foto'; image.loading = 'lazy';
+      const info = document.createElement('p'); info.className = 'label';
+      info.textContent = `${item.width} × ${item.height} · ${localMiB(item.bytes)} MiB · ${asDate(item.created_at)}`;
+      const controls = document.createElement('div'); controls.className = 'controls';
+      const preview = document.createElement('button'); preview.textContent = 'Vorschau'; preview.type = 'button';
+      preview.addEventListener('click', () => localAction('localStatus', async () => {
+        await libraryJSON('api/frame/select', {photo_id:item.id}, 'POST');
+        selectTab(byId('tab-photos'));
+        await refresh();
+      }));
+      const remove = document.createElement('button'); remove.textContent = 'Löschen'; remove.type = 'button';
+      remove.className = 'secondary';
+      remove.addEventListener('click', () => {
+        if (!window.confirm('Dieses Foto dauerhaft aus dem lokalen Speicher und der Warteschlange löschen? Die Cloud-Alben bleiben unverändert.')) return;
+        localAction('localStatus', async () => {
+          await localRequest('/' + encodeURIComponent(item.id), 'DELETE');
+          await reloadLocal();
+          setPanelMessage('localStatus','Lokales Foto gelöscht.');
+          await refresh().catch(() => {});
+        });
+      });
+      controls.append(preview,remove); card.append(image,info,controls); grid.append(card);
+    }
+  }
+
+  async function reloadLocal() {
+    const read = ++localRead;
+    const state = await localRequest();
+    if (read !== localRead) return;
+    localState = state;
+    byId('localUsage').textContent = `${localMiB(state.used_bytes)} von ${localMiB(state.limit_bytes)} MiB belegt. Pro Foto höchstens ${localMiB(state.max_upload_bytes)} MiB.`;
+    if (document.activeElement !== byId('localLimit')) byId('localLimit').value = String(Math.round(state.limit_bytes/(1024*1024)));
+    byId('localRevoke').hidden = !state.enabled;
+    byId('localInvite').textContent = state.enabled ? 'Neuen QR-Code erstellen' : 'QR-Code erstellen';
+    if (!state.enabled) clearLocalInvite();
+    renderLocalPhotos();
+  }
+
+  async function localAction(status, run) {
+    if (localBusy) return;
+    localBusy = true;
+    const panel = byId('panel-local');
+    const buttons = Array.from(panel.querySelectorAll('form button, #localRevoke'));
+    buttons.forEach(button => button.disabled = true);
+    panel.setAttribute('aria-busy','true');
+    setPanelMessage(status,'Bitte warten …');
+    try { await run(); }
+    catch (error) { setPanelMessage(status,error.message,true); }
+    finally {
+      localBusy = false;
+      buttons.forEach(button => button.disabled = false);
+      panel.removeAttribute('aria-busy');
+    }
+  }
+
+  byId('localLimitForm').addEventListener('submit', event => {
+    event.preventDefault();
+    localAction('localStatus', async () => {
+      await localRequest('', 'PATCH', {limit_mib:byId('localLimit').valueAsNumber});
+      await reloadLocal();
+      setPanelMessage('localStatus','Speicherlimit gespeichert.');
+    });
+  });
+  byId('localUploadForm').addEventListener('submit', event => {
+    event.preventDefault();
+    localAction('localStatus', async () => {
+      const input = byId('localFiles'); let saved = 0, failure = '';
+      for (const file of Array.from(input.files)) {
+        try {
+          if (localState && file.size > localState.max_upload_bytes) throw new Error('Datei zu gross.');
+          await localRequest('', 'POST', file, file.type || 'application/octet-stream'); saved++;
+        } catch (error) { failure ||= error.message; }
+      }
+      input.value = '';
+      await reloadLocal();
+      setPanelMessage('localStatus', `${saved} Foto(s) gespeichert.${failure ? ' ' + failure : ''}`, Boolean(failure));
+      await refresh().catch(() => {});
+    });
+  });
+  byId('localInviteForm').addEventListener('submit', event => {
+    event.preventDefault();
+    if (localState?.enabled && !window.confirm('Neuen QR-Code erstellen? Der bisherige Upload-Link wird ungültig.')) return;
+    localAction('localInviteStatus', async () => {
+      const data = await localRequest('/invite','POST',{base_url:byId('localBase').value.trim()});
+      clearLocalInvite();
+      const validQR = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.qr_png_data_url);
+      if (!validQR) throw new Error('Kein gültiger QR-Code erhalten.');
+      byId('localQR').src = data.qr_png_data_url;
+      byId('localLink').value = data.url;
+      byId('localInviteResult').hidden = false;
+      await reloadLocal();
+      setPanelMessage('localInviteStatus','Der neue Upload-Link gilt ab sofort.');
+    });
+  });
+  byId('localLink').addEventListener('focus', event => event.target.select());
+  byId('localRevoke').addEventListener('click', () => {
+    if (!window.confirm('Familien-Upload deaktivieren? Bereits gespeicherte Fotos bleiben erhalten.')) return;
+    localAction('localInviteStatus', async () => {
+      await localRequest('/invite','DELETE');
+      clearLocalInvite();
+      await reloadLocal();
+      setPanelMessage('localInviteStatus','Upload-Zugang widerrufen.');
+    });
+  });
+  byId('localEarlier').addEventListener('click', () => { localPage--; renderLocalPhotos(); });
+  byId('localLater').addEventListener('click', () => { localPage++; renderLocalPhotos(); });
+
 </script>
 </body>
 </html>
