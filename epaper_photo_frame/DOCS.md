@@ -1,11 +1,11 @@
-# ePaper Photo Frame
+# Forma Dashboard
 
 ## Installation from the public GitHub repository
 
 1. In Home Assistant open **Settings → Apps → App store**.
 2. Open the repository management menu and add
    `https://github.com/michaelkurath/epaper-photo-frame-ha`.
-3. Refresh the App store if necessary, select **ePaper Photo Frame**, and
+3. Refresh the App store if necessary, select **Forma Dashboard**, and
    install it.
 4. Configure the required options below, save them, and start the App.
 
@@ -14,6 +14,10 @@ be copied to Samba's `local_apps` share. The resulting path must be
 `local_apps\\epaper_photo_frame\\config.yaml`; avoid an accidental second
 nested `epaper_photo_frame` folder. The included `scripts/deploy-local.sh` can
 perform this copy when `local_apps` is mounted as a normal directory.
+
+Existing installations called **ePaper Photo Frame** update in place:
+**Forma Dashboard** uses the same add-on ID, configuration, ports and data.
+Do not uninstall the old version to change the name.
 
 ## Required options
 

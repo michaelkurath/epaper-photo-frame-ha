@@ -50,4 +50,5 @@ docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${companion_container}"
 
 python "${project_root}/scripts/check_two_frames.py"
 
-python "${project_root}/scripts/check_family_upload.py"
+python "${project_root}/scripts/check_family_upload.py" 7
+python "${project_root}/scripts/check_family_upload.py" 13

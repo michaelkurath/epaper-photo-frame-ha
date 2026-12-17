@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ePaper Photo Frame</title>
+  <title>Forma Dashboard</title>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
     body { margin: 0; background: #101820; color: #f6f4ee; }
@@ -1544,6 +1544,7 @@
     const state = await localRequest();
     if (read !== localRead) return;
     localState = state;
+    byId('localBase').placeholder = `http://homeassistant.local:${state.upload_port_hint ?? 8080}`;
     byId('localUsage').textContent = `${localMiB(state.used_bytes)} von ${localMiB(state.limit_bytes)} MiB belegt. Pro Foto höchstens ${localMiB(state.max_upload_bytes)} MiB.`;
     if (document.activeElement !== byId('localLimit')) byId('localLimit').value = String(Math.round(state.limit_bytes/(1024*1024)));
     byId('localRevoke').hidden = !state.enabled;

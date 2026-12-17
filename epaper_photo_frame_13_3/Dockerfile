@@ -1,6 +1,6 @@
 # Use the same tested app code without duplicating its Python, web UI or rootfs.
 # Bump the full commit and app version deliberately when upgrading the companion.
-ARG FRAME_APP_COMMIT=de1e090104a4a0e51686be3d78b7089b40a1cb06
+ARG FRAME_APP_COMMIT=d96c696800332f392a71f50eea790ed6698e741e
 FROM ghcr.io/home-assistant/base:3.24 AS upstream
 
 ARG FRAME_APP_COMMIT
@@ -14,9 +14,10 @@ RUN apk add --no-cache git \
 FROM ghcr.io/home-assistant/base:3.24
 
 ARG FRAME_APP_COMMIT
-ARG BUILD_VERSION=0.6.9
+ARG BUILD_VERSION=0.6.20
 ARG BUILD_ARCH
 ENV EPAPER_DISPLAY_MODEL=spectra_13_3_ee02
+ENV EPAPER_UPLOAD_PORT_HINT=8081
 
 COPY --from=upstream /upstream/epaper_photo_frame/requirements.txt /tmp/requirements.txt
 
@@ -37,7 +38,7 @@ LABEL \
   io.hass.version="${BUILD_VERSION}" \
   io.hass.type="app" \
   io.hass.arch="${BUILD_ARCH}" \
-  org.opencontainers.image.title="Home Assistant App: ePaper Photo Frame 13.3" \
+  org.opencontainers.image.title="Home Assistant App: Forma Dashboard 13.3" \
   org.opencontainers.image.description="Independent EE02 frame on the same Home Assistant host" \
   org.opencontainers.image.source="https://github.com/michaelkurath/epaper-photo-frame-ha" \
   org.opencontainers.image.revision="${FRAME_APP_COMMIT}" \

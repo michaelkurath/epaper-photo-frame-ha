@@ -30,6 +30,7 @@ class Settings:
     night_start: str = "23:00"
     night_end: str = "07:00"
     data_dir: Path = Path("/data")
+    upload_port_hint: int = 8080
 
     @property
     def dimensions(self) -> tuple[int, int]:
@@ -76,6 +77,10 @@ class Settings:
         if not 0 <= dither_strength <= 100:
             raise ValueError("dither_strength must be between 0 and 100")
 
+        upload_port_hint = int(os.getenv("EPAPER_UPLOAD_PORT_HINT", "8080"))
+        if not 1 <= upload_port_hint <= 65535:
+            raise ValueError("EPAPER_UPLOAD_PORT_HINT must be between 1 and 65535")
+
         return cls(
             album_url=album_url,
             api_token=api_token,
@@ -90,4 +95,5 @@ class Settings:
             night_start=str(option("night_start", "23:00")),
             night_end=str(option("night_end", "07:00")),
             data_dir=Path(os.getenv("EPAPER_DATA_DIR", "/data")),
+            upload_port_hint=upload_port_hint,
         )

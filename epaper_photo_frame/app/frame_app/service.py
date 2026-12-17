@@ -105,7 +105,8 @@ class FrameService:
         photos = self.catalogue.local_status()
         limit = int(self.catalogue.get_state(LIMIT_KEY) or DEFAULT_LIMIT_MIB) * MIB
         return {"enabled": bool(self.catalogue.get_state(INVITE_KEY)), "used_bytes": sum(p["bytes"] for p in photos),
-                "limit_bytes": limit, "max_upload_bytes": MAX_UPLOAD, "photos": photos}
+                "limit_bytes": limit, "max_upload_bytes": MAX_UPLOAD, "photos": photos,
+                "upload_port_hint": self.settings.upload_port_hint}
 
     def set_local_limit(self, limit_mib: int) -> dict:
         if limit_mib * MIB < self.local_photo_status()["used_bytes"]:

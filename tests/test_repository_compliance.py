@@ -58,9 +58,16 @@ class RepositoryComplianceTests(unittest.TestCase):
         self.assertIn(f'__version__ = "{package_version}"', package_init)
         self.assertIn(f'version="{package_version}"', main)
 
+    def test_primary_addon_rebrand_preserves_home_assistant_identity_and_ports(self):
+        config = (ROOT / "epaper_photo_frame" / "config.yaml").read_text(encoding="utf-8")
+        for field in ('name: "Forma Dashboard"', 'panel_title: "Forma Dashboard"',
+                      'slug: "epaper_photo_frame"', 'ingress_port: 8099', '  8080/tcp: 8080'):
+            self.assertIn(field, config.splitlines())
+
     def test_companion_has_separate_identity_port_and_fixed_geometry(self) -> None:
         root = ROOT / "epaper_photo_frame_13_3"
         config = (root / "config.yaml").read_text(encoding="utf-8")
+        self.assertIn('name: "Forma Dashboard 13.3"', config)
         self.assertIn('slug: "epaper_photo_frame_13_3"', config)
         self.assertIn("  8080/tcp: 8081", config)
         self.assertIn('  display_model: "list(spectra_13_3_ee02)"', config)
@@ -74,6 +81,10 @@ class RepositoryComplianceTests(unittest.TestCase):
         dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
         self.assertRegex(dockerfile, r"ARG FRAME_APP_COMMIT=[0-9a-f]{40}\n")
         self.assertIn("ENV EPAPER_DISPLAY_MODEL=spectra_13_3_ee02", dockerfile)
+        self.assertIn("ENV EPAPER_UPLOAD_PORT_HINT=8081", dockerfile)
+        version = next(line.split('"')[1] for line in config.splitlines() if line.startswith("version:"))
+        self.assertIn(f"ARG BUILD_VERSION={version}\n", dockerfile)
+
         self.assertIn('test "$(git -C /upstream rev-parse HEAD)"', dockerfile)
         self.assertIn('profile epaper_photo_frame_13_3 flags=',
                       (root / "apparmor.txt").read_text(encoding="utf-8"))

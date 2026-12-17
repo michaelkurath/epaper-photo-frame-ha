@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.20 - 2026-12-17
+
+- Rename the companion **Forma Dashboard 13.3** and bring it to the same app/UI
+  baseline as Forma Dashboard: gallery and queue, manual crop, iCloud and Google
+  albums, local photos with quota and QR uploads, automatic border colour,
+  and separated dashboard tabs.
+- Keep the EE02 profile, app ID, device token, data directory and host port
+  8081. No firmware change.
+
 ## 0.6.9 - 2026-12-13
 
 - Add the independent 13.3-inch EE02 companion app.

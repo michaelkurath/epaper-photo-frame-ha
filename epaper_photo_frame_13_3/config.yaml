@@ -1,5 +1,5 @@
-name: "ePaper Photo Frame 13.3"
-version: "0.6.9"
+name: "Forma Dashboard 13.3"
+version: "0.6.20"
 slug: "epaper_photo_frame_13_3"
 description: >-
   Companion for a 13.3-inch EE02 Spectra 6 frame on the same Home Assistant host.
@@ -13,12 +13,12 @@ init: false
 ingress: true
 ingress_port: 8099
 panel_icon: "mdi:image-frame"
-panel_title: "ePaper Frame 13.3"
+panel_title: "Forma Dashboard 13.3"
 watchdog: "http://[HOST]:[PORT:8099]/health"
 ports:
   8080/tcp: 8081
 ports_description:
-  8080/tcp: "Token-protected API for the 13.3-inch EE02 controller"
+  8080/tcp: "Token-protected EE02 controller API and optional family upload"
 options:
   album_url: null
   api_token: null
