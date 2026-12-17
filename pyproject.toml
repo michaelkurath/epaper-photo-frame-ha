@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epaper-photo-frame-ha"
-version = "0.6.21"
+version = "0.6.22"
 authors = [
   { name = "Michael Kurath" },
 ]
@@ -16,6 +16,7 @@ dependencies = [
   "Pillow~=12.3.0",
   "uvicorn~=0.52.4",
   "qrcode==8.2",
+  "cryptography~=50.0.0",
 ]
 
 [tool.setuptools]

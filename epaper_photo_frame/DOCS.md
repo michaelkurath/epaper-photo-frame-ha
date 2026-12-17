@@ -26,6 +26,9 @@ Do not uninstall the old version to change the name.
   New installs can leave this blank and set both links in the dashboard.
 - `api_token`: a random secret with at least 16 characters. The same token will
   later be entered in the ESP32 firmware configuration.
+- `ota_public_key` (optional, EE04 only): Base64 DER/SPKI public signing key
+  for the [manual Wi-Fi firmware pilot](../docs/forma-ee04-ota.md). Leave it
+  empty unless the frame is provisioned for signed OTA. Never enter a private key.
 
 The link and token live in `/data/options.json` inside the App data volume and
 are intentionally absent from Git.
@@ -76,6 +79,9 @@ Endpoints:
 - `POST /api/device/report`: record controller state, displayed frame, battery,
   Wi-Fi signal, and cycle duration. Updated EE04 controllers can attach optional
   integer `battery_mv` (2500–4350) to the existing wake report.
+- `GET /api/device/ota/manifest`: staged EE04 pilot manifest, or HTTP 204.
+- `GET /api/device/ota/image/{sha256}`: exact matching staged firmware bytes.
+  Staging and cancellation are available only through the HA dashboard (Ingress).
 
 RAW data contains two pixels per byte: the first pixel in the high nibble and
 the second in the low nibble. Palette indices are `0 white`, `1 black`, `2 red`,

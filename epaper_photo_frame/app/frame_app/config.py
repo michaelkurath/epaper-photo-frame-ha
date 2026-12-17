@@ -31,6 +31,7 @@ class Settings:
     night_end: str = "07:00"
     data_dir: Path = Path("/data")
     upload_port_hint: int = 8080
+    ota_public_key: str = ""
 
     @property
     def dimensions(self) -> tuple[int, int]:
@@ -96,4 +97,5 @@ class Settings:
             night_end=str(option("night_end", "07:00")),
             data_dir=Path(os.getenv("EPAPER_DATA_DIR", "/data")),
             upload_port_hint=upload_port_hint,
+            ota_public_key=str(option("ota_public_key", "") or "").strip(),
         )

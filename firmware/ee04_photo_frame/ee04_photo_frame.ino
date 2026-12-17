@@ -6,6 +6,7 @@
 #include <Seeed_GFX.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <driver/rtc_io.h>
 #include <sys/time.h>
 #include <time.h>
@@ -14,6 +15,8 @@
 #include "battery_voltage.h"
 #include "low_battery_badge.h"
 #include "next_button.h"
+#include "local_config.h"
+#include "forma_ota.h"
 
 #if !defined(PHOTO_FRAME_DISPLAY_MODEL) || !defined(PHOTO_FRAME_DEVICE_PREFIX) || \
     !defined(PHOTO_FRAME_HARDWARE_NAME) || !defined(PHOTO_FRAME_PORTRAIT_WIDTH) || \
@@ -21,29 +24,11 @@
 #error "driver.h must define the complete photo-frame hardware profile"
 #endif
 
-#if __has_include("secrets.h")
-#include "secrets.h"
-#else
-#error "Copy secrets.example.h to secrets.h and enter Wi-Fi, URL and API token"
-#endif
-
-#ifndef ENABLE_BATTERY_TELEMETRY
-#define ENABLE_BATTERY_TELEMETRY false
-#endif
-
-#ifndef LOW_BATTERY_BADGE_MV
-#define LOW_BATTERY_BADGE_MV 0
-#endif
-
-#ifndef ENABLE_NEXT_BUTTON
-#define ENABLE_NEXT_BUTTON true
-#endif
-
 namespace {
 
-constexpr char kFirmwareVersion[] = "0.2.4-ha";
-static_assert(photo_frame::validBatteryWarningThreshold(LOW_BATTERY_BADGE_MV),
-              "LOW_BATTERY_BADGE_MV must be zero (off) or within the valid BAT reading range (2500–4350 mV)");
+constexpr char kFirmwareVersion[] = "0.2.5-ha";
+forma::Settings gSettings;
+bool gOtaMaintenance = false;
 constexpr std::uint32_t kWifiTimeoutMs = 30000;
 constexpr std::uint32_t kHttpTimeoutMs = 45000;
 constexpr std::uint32_t kErrorRetrySeconds = 15 * 60;
@@ -52,15 +37,11 @@ constexpr std::uint32_t kMaximumSleepSeconds = 7 * 24 * 60 * 60;
 
 RTC_DATA_ATTR bool gHasDisplayedFrame = false;
 
-#if ENABLE_NEXT_BUTTON
 // Seeed EE04 v1.2 PCB label KEY1 (the first key by the charge LED).
 // Active-low GPIO2 / D1, separate from the wired RESET switch.
 constexpr gpio_num_t kNextButtonPin = GPIO_NUM_2;
 constexpr std::uint64_t kNextButtonMask = 1ULL << kNextButtonPin;
-#if !ENABLE_DEEP_SLEEP
 photo_frame::NextButton gNextButton;
-#endif
-#endif
 
 constexpr auto kPanel = Seeed_Product::Seeed_ePaper_7INCH3_C;
 Seeed_GFX epaper(kPanel);
@@ -83,7 +64,7 @@ struct FrameResult {
 };
 
 String baseUrl() {
-  String value(HOME_ASSISTANT_URL);
+  String value(gSettings.baseUrl);
   while (value.endsWith("/")) {
     value.remove(value.length() - 1);
   }
@@ -98,14 +79,14 @@ String deviceId() {
 }
 
 void addAuthorization(HTTPClient& http) {
-  http.addHeader("Authorization", String("Bearer ") + DEVICE_API_TOKEN);
+  http.addHeader("Authorization", String("Bearer ") + gSettings.apiToken);
 }
 
 bool connectWifi() {
   if (WiFi.status() == WL_CONNECTED) return true;
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  WiFi.begin(gSettings.ssid.c_str(), gSettings.password.c_str());
   const std::uint32_t started = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - started < kWifiTimeoutMs) {
     delay(250);
@@ -203,7 +184,7 @@ void setLocalClock(std::int64_t epochSeconds) {
   timeval value{};
   value.tv_sec = static_cast<time_t>(epochSeconds);
   settimeofday(&value, nullptr);
-  setenv("TZ", TIME_ZONE_RULE, 1);
+  setenv("TZ", gSettings.timezone.c_str(), 1);
   tzset();
 }
 
@@ -375,7 +356,7 @@ FrameResult downloadFrame(const DeviceConfig& config, bool advance,
 }
 
 std::uint16_t readBatteryVoltage() {
-#if ENABLE_BATTERY_TELEMETRY || LOW_BATTERY_BADGE_MV > 0
+  if (!gSettings.batteryTelemetry && !gSettings.lowBatteryBadgeMv) return 0;
   // EE04 v1.2: GPIO6 powers the divider; GPIO1 reads its midpoint.
   // This is BAT rail voltage, not a battery-presence or charge-state check.
   constexpr std::uint8_t kBatteryAdc = 1;
@@ -394,9 +375,6 @@ std::uint16_t readBatteryVoltage() {
   }
   digitalWrite(kBatteryAdcEnable, LOW);
   return photo_frame::batteryMillivolts(samples);
-#else
-  return 0;
-#endif
 }
 
 bool reportStatus(const char* status, const String& frameId, const String& detail,
@@ -411,7 +389,9 @@ bool reportStatus(const char* status, const String& frameId, const String& detai
   http.addHeader("Content-Type", "application/json");
   JsonDocument document;
   document["device_id"] = deviceId();
-  document["firmware_version"] = kFirmwareVersion;
+  document["firmware_version"] = forma::kOtaPublicKey[0]
+      ? String(kFirmwareVersion) + "+ota." + String(forma::kOtaVersion)
+      : String(kFirmwareVersion);
   document["status"] = status;
   if (!frameId.isEmpty()) {
     document["frame_id"] = frameId;
@@ -431,7 +411,6 @@ bool reportStatus(const char* status, const String& frameId, const String& detai
   return response == HTTP_CODE_OK;
 }
 
-#if ENABLE_NEXT_BUTTON && ENABLE_DEEP_SLEEP
 bool nextButtonReleasedForSleep() {
   // Do not arm a low-level wake source against a held or stuck switch.
   // Require a stable release, but keep the wait bounded and retain timer wake.
@@ -449,7 +428,6 @@ bool nextButtonReleasedForSleep() {
   }
   return false;
 }
-#endif
 
 void sleepFor(std::uint32_t seconds) {
   if (seconds < kMinimumSleepSeconds) {
@@ -458,27 +436,25 @@ void sleepFor(std::uint32_t seconds) {
   if (seconds > kMaximumSleepSeconds) {
     seconds = kMaximumSleepSeconds;
   }
-#if ENABLE_DEEP_SLEEP
-  Serial.printf("Sleep for %u seconds\n", seconds);
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-  esp_sleep_enable_timer_wakeup(static_cast<std::uint64_t>(seconds) * 1000000ULL);
-#if ENABLE_NEXT_BUTTON
-  if (!nextButtonReleasedForSleep()) {
-    Serial.println("KEY1 held; timer-only sleep this cycle");
-  } else if (esp_sleep_enable_ext1_wakeup_io(kNextButtonMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
-    Serial.println("KEY1 wake unavailable; timer-only sleep this cycle");
+  if (gSettings.deepSleep) {
+    Serial.printf("Sleep for %u seconds\n", seconds);
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    esp_sleep_enable_timer_wakeup(static_cast<std::uint64_t>(seconds) * 1000000ULL);
+    if (gSettings.nextButton) {
+      if (!nextButtonReleasedForSleep()) {
+        Serial.println("KEY1 held; timer-only sleep this cycle");
+      } else if (esp_sleep_enable_ext1_wakeup_io(kNextButtonMask, ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) {
+        Serial.println("KEY1 wake unavailable; timer-only sleep this cycle");
+      }
+    }
+    Serial.flush();
+    esp_deep_sleep_start();
   }
-#endif
-  Serial.flush();
-  esp_deep_sleep_start();
-#else
-#if ENABLE_NEXT_BUTTON
-  Serial.println("USB bench mode; press KEY1 for the next photo");
-#else
-  Serial.println("Deep sleep disabled for bench test; reset to run again");
-#endif
-#endif
+  if (gSettings.nextButton)
+    Serial.println("USB bench mode; press KEY1 for the next photo");
+  else
+    Serial.println("Deep sleep disabled for bench test; reset to run again");
 }
 
 void failCycle(const String& detail, std::uint32_t started) {
@@ -486,18 +462,17 @@ void failCycle(const String& detail, std::uint32_t started) {
   if (WiFi.status() == WL_CONNECTED) {
     reportStatus("error", "", detail, millis() - started);
   }
+  forma::rollbackOtaIfPending();
   sleepFor(kErrorRetrySeconds);
 }
 
 photo_frame::FrameTrigger wakeTrigger() {
   using photo_frame::FrameTrigger;
   const auto cause = esp_sleep_get_wakeup_cause();
-#if ENABLE_NEXT_BUTTON
-  if (cause == ESP_SLEEP_WAKEUP_EXT1 &&
+  if (gSettings.nextButton && cause == ESP_SLEEP_WAKEUP_EXT1 &&
       (esp_sleep_get_ext1_wakeup_status() & kNextButtonMask) != 0) {
     return FrameTrigger::nextButton;
   }
-#endif
   return cause == ESP_SLEEP_WAKEUP_TIMER ? FrameTrigger::timer : FrameTrigger::reset;
 }
 
@@ -507,19 +482,22 @@ void runCycle(photo_frame::FrameTrigger trigger) {
     Serial.println("KEY1: requesting next photo");
   }
   const auto batteryMv = readBatteryVoltage();
-#if ENABLE_BATTERY_TELEMETRY || LOW_BATTERY_BADGE_MV > 0
   if (batteryMv != 0) {
     Serial.printf("BAT input: %u mV\n", static_cast<unsigned>(batteryMv));
-  } else {
+  } else if (gSettings.batteryTelemetry || gSettings.lowBatteryBadgeMv) {
     Serial.println("BAT input: no usable voltage reading");
   }
-#endif
 
   if (!connectWifi()) {
     failCycle("Wi-Fi unavailable", started);
     return;
   }
 
+  if (gOtaMaintenance) {
+    gOtaMaintenance = false;  // at most one attempt per deliberate cold boot
+    forma::installOtaInMaintenance(baseUrl(), gSettings.apiToken);
+  }
+  const bool trial = forma::otaPendingBoot();
   DeviceConfig config;
   String detail;
   if (!fetchConfig(config, detail)) {
@@ -528,10 +506,10 @@ void runCycle(photo_frame::FrameTrigger trigger) {
   }
   setLocalClock(config.serverTime);
   reportStatus("awake", "", "", millis() - started,
-               ENABLE_BATTERY_TELEMETRY ? batteryMv : 0);
+               gSettings.batteryTelemetry ? batteryMv : 0);
 
   std::uint32_t sleepSeconds = config.frameIntervalSeconds;
-  if (isNightNow(config, sleepSeconds)) {
+  if (!trial && isNightNow(config, sleepSeconds)) {
     reportStatus("sleeping", "", "night window", millis() - started);
     sleepFor(sleepSeconds);
     return;
@@ -542,9 +520,9 @@ void runCycle(photo_frame::FrameTrigger trigger) {
     return;
   }
 
-  const bool advance = photo_frame::shouldAdvance(trigger, gHasDisplayedFrame);
+  const bool advance = !trial && photo_frame::shouldAdvance(trigger, gHasDisplayedFrame);
   const bool showLowBatteryBadge = photo_frame::shouldShowLowBatteryBadge(
-      batteryMv, LOW_BATTERY_BADGE_MV);
+      batteryMv, gSettings.lowBatteryBadgeMv);
   const FrameResult frame = downloadFrame(config, advance, showLowBatteryBadge);
   if (!frame.ok) {
     epaper.end();
@@ -552,10 +530,13 @@ void runCycle(photo_frame::FrameTrigger trigger) {
     return;
   }
   gHasDisplayedFrame = true;
+  if (!forma::confirmOtaBoot()) {
+    failCycle("could not confirm OTA trial", started);
+    return;
+  }
   reportStatus("displayed", frame.frameId, "", millis() - started);
-#if ENABLE_DEEP_SLEEP
-  reportStatus("sleeping", frame.frameId, "timer", millis() - started);
-#endif
+  if (gSettings.deepSleep)
+    reportStatus("sleeping", frame.frameId, "timer", millis() - started);
   sleepFor(config.frameIntervalSeconds);
 }
 
@@ -566,27 +547,41 @@ void setup() {
   delay(1500);
   Serial.printf("ePaper Photo Frame %s firmware %s\n", PHOTO_FRAME_HARDWARE_NAME,
                 kFirmwareVersion);
+  forma::printOtaBuild();
+  if (!forma::loadSettings(gSettings)) {
+    Serial.println("Forma not provisioned; USB-load local setup credentials.");
+    forma::rollbackOtaIfPending();
+    // Never touch the device configuration or panel if provisioning is absent.
+    return;
+  }
   const auto trigger = wakeTrigger();
-#if ENABLE_NEXT_BUTTON
   // Restore digital reads after GPIO2 was routed to the RTC wake controller.
   rtc_gpio_deinit(kNextButtonPin);
   pinMode(kNextButtonPin, INPUT_PULLUP);
-#endif
+  const auto reset = esp_reset_reason();
+  if ((reset == ESP_RST_POWERON || reset == ESP_RST_EXT) &&
+      esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED &&
+      !forma::otaPendingBoot() && digitalRead(kNextButtonPin) == LOW) {
+    const auto started = millis();
+    while (digitalRead(kNextButtonPin) == LOW && millis() - started < 650)
+      delay(5);
+    gOtaMaintenance = digitalRead(kNextButtonPin) == LOW;
+    if (gOtaMaintenance) Serial.println("OTA maintenance: keep USB power connected.");
+  }
   runCycle(trigger);
-#if ENABLE_NEXT_BUTTON && !ENABLE_DEEP_SLEEP
-  gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
-#endif
+  if (gSettings.nextButton && !gSettings.deepSleep)
+    gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
 }
 
 void loop() {
-#if ENABLE_NEXT_BUTTON && !ENABLE_DEEP_SLEEP
-  if (gNextButton.update(digitalRead(kNextButtonPin) == LOW, millis())) {
-    runCycle(photo_frame::FrameTrigger::nextButton);
-    // Ignore a press held through a refresh; do not queue events while busy.
-    gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
+  if (gSettings.valid() && gSettings.nextButton && !gSettings.deepSleep) {
+    if (gNextButton.update(digitalRead(kNextButtonPin) == LOW, millis())) {
+      runCycle(photo_frame::FrameTrigger::nextButton);
+      // Ignore a press held through a refresh; do not queue events while busy.
+      gNextButton.prime(digitalRead(kNextButtonPin) == LOW, millis());
+    }
+    delay(10);
+  } else {
+    delay(1000);
   }
-  delay(10);
-#else
-  delay(1000);
-#endif
 }

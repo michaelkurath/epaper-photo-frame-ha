@@ -410,6 +410,28 @@
         </div>
         <p class="label panel-message" id="displayMessage" role="status"></p>
       </section>
+      <details class="card" id="otaPanel" hidden>
+        <summary>Firmware-Update (EE04-Pilot)</summary>
+        <p class="label" id="otaHelp">USB-Strom anschliessen, KEY1 gedrückt halten und RESET kurz drücken. Bereitstellen ist keine Installationsbestätigung.</p>
+        <p id="otaState" class="label" role="status">Update-Status wird geladen …</p>
+        <form id="otaForm" method="post" aria-describedby="otaHelp" hidden>
+          <fieldset id="otaFields" disabled>
+            <div class="device-settings">
+              <label>Signiertes Manifest (.json)
+                <input id="otaManifest" type="file" accept=".json,application/json" required>
+              </label>
+              <label>Firmware für EE04 (.bin)
+                <input id="otaImage" type="file" accept=".bin,application/octet-stream" required>
+              </label>
+            </div>
+            <div class="controls">
+              <button type="submit">Firmware aktualisieren</button>
+            </div>
+          </fieldset>
+        </form>
+        <button type="button" id="otaCancel" class="secondary" hidden>Updatefreigabe entfernen</button>
+        <p id="otaMessage" class="label panel-message" role="status"></p>
+      </details>
     </div>
   </div>
   <div id="panel-tests" class="tab-panel" role="tabpanel" aria-labelledby="tab-tests" tabindex="0" hidden>
@@ -461,6 +483,7 @@
         <div><div class="label">Letzte Meldung</div><div class="value" data-field="state"></div></div>
         <div><div class="label">Letzter Kontakt</div><div class="value" data-field="contact"></div></div>
         <div><div class="label">Letzte Bildaktualisierung</div><div class="value" data-field="display"></div></div>
+        <div data-field="firmware-card" hidden><div class="label">Gemeldete Firmware</div><div class="value" data-field="firmware"></div></div>
         <div data-field="wake-card" hidden><div class="label">Nächstes Aufwachen (ca.)</div><div class="value" data-field="wake"></div></div>
         <div data-field="battery-card" hidden>
           <div class="label">Letzte Akkuspannung</div>
@@ -489,6 +512,8 @@
     selected.focus({preventScroll:true});
     selected.scrollIntoView({block:'nearest', inline:'nearest'});
     if (selected.id === 'tab-local') reloadLocal().catch(reportLocalError);
+    if (selected.id === 'tab-settings') reloadOTA().catch(reportOTAError);
+    if (selected.id === 'tab-tests') refreshFrameStatus();
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab));
@@ -552,6 +577,10 @@
         field('contact').textContent = asDate(device.last_seen_at);
         field('display').textContent = device.last_displayed_at
           ? asDate(device.last_displayed_at) : 'Noch nicht bestätigt';
+        if (device.firmware_version) {
+          field('firmware').textContent = device.firmware_version;
+          field('firmware-card').hidden = false;
+        }
         if (device.estimated_wake_at) {
           field('wake-card').hidden = false;
           field('wake').textContent = asDate(device.estimated_wake_at);
@@ -1633,6 +1662,70 @@
   });
   byId('localEarlier').addEventListener('click', () => { localPage--; renderLocalPhotos(); });
   byId('localLater').addEventListener('click', () => { localPage++; renderLocalPhotos(); });
+
+  // Relative paths keep the request inside the authenticated HA Ingress.
+  let otaState = null, otaBusy = false;
+  const otaPath = 'api/firmware-update/staged';
+  const otaHeaders = {'X-Forma-OTA': '1'};
+  const reportOTAError = error => setPanelMessage('otaMessage', error.message, true);
+  function renderOTA() {
+    byId('otaPanel').hidden = !otaState?.supported;
+    byId('otaForm').hidden = !otaState?.enabled;
+    byId('otaFields').disabled = otaBusy || !otaState?.enabled;
+    byId('otaCancel').hidden = !otaState?.staged;
+    byId('otaCancel').disabled = otaBusy;
+    if (!otaState) return;
+    byId('otaState').textContent = otaState.staged
+      ? `Version ${otaState.staged.version} bereitgestellt. Noch nicht als installiert bestätigt.`
+      : otaState.enabled
+        ? 'Kein Update bereitgestellt.'
+        : 'Deaktiviert. Hinterlege den öffentlichen OTA-Signaturschlüssel in der App-Konfiguration.';
+  }
+  async function reloadOTA() {
+    const response = await fetch(api(otaPath), {cache:'no-store'});
+    if (!response.ok) throw new Error(await responseError(response, 'Update-Status nicht verfügbar'));
+    otaState = await response.json();
+    renderOTA();
+  }
+  async function changeOTA(method, body) {
+    if (otaBusy) return;
+    otaBusy = true;
+    renderOTA();
+    setPanelMessage('otaMessage', 'Bitte warten …');
+    try {
+      const headers = method === 'PUT'
+        ? {...otaHeaders, 'Content-Type':'application/vnd.forma.ota'} : otaHeaders;
+      const response = await fetch(api(otaPath), {method, body, headers, cache:'no-store'});
+      if (!response.ok) throw new Error(await responseError(response, 'Updatefreigabe nicht geändert'));
+      if (method === 'PUT') {
+        byId('otaForm').reset();
+        setPanelMessage('otaMessage', 'Bereitgestellt. Der Rahmen lädt das Update beim nächsten Wartungsstart.');
+      } else {
+        setPanelMessage('otaMessage', 'Freigabe entfernt. Ein bereits geladenes Update wird dadurch nicht rückgängig gemacht.');
+      }
+      await reloadOTA();
+    } catch (error) { reportOTAError(error); }
+    finally { otaBusy = false; renderOTA(); }
+  }
+  byId('otaForm').addEventListener('submit', event => {
+    event.preventDefault();
+    const manifest = byId('otaManifest').files[0], image = byId('otaImage').files[0];
+    if (!otaState?.enabled || otaBusy || !manifest || !image) return;
+    if (manifest.size < 1 || image.size < 1 ||
+        manifest.size > otaState.max_manifest_bytes || image.size > otaState.max_image_bytes) {
+      return reportOTAError(new Error('Manifest oder Firmware haben eine ungültige Dateigrösse.'));
+    }
+    const prompt = otaState.staged
+      ? 'Bereits freigegebenes Update ersetzen?' : 'Signiertes Update bereitstellen? Danach USB-Strom anschliessen, KEY1 gedrückt halten und RESET kurz drücken.';
+    if (!window.confirm(prompt)) return;
+    const length = new ArrayBuffer(4);
+    new DataView(length).setUint32(0, manifest.size);
+    changeOTA('PUT', new Blob([length, manifest, image], {type:'application/vnd.forma.ota'}));
+  });
+  byId('otaCancel').addEventListener('click', () => {
+    if (otaState?.staged && window.confirm('Updatefreigabe entfernen?')) changeOTA('DELETE');
+  });
+
 
 </script>
 </body>

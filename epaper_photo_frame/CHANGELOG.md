@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.22 - 2026-12-17
+
+- Stage signed Wi-Fi firmware updates for the Forma 7.3 EE04 maintenance pilot.
+  Off by default; initial firmware still requires USB. Forma 13.3 is unchanged.
+
 ## 0.6.21 - 2026-12-17
 
 - Show the Forma logo in the dashboard header, without an external image request.

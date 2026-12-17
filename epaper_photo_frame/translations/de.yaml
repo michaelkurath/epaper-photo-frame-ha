@@ -5,6 +5,9 @@ configuration:
   api_token:
     name: Geräte-API-Token
     description: Mindestens 16 zufällige Zeichen für den ePaper-Controller.
+  ota_public_key:
+    name: Öffentlicher OTA-Signaturschlüssel
+    description: Nur für den EE04-Pilot. Öffentlicher P-256-Schlüssel (Base64-DER), kein privater Schlüssel. Leer lassen, um WLAN-Updates zu deaktivieren.
   album_poll_hours:
     name: Album-Prüfintervall
     description: Stunden zwischen Prüfungen auf neue Fotos.

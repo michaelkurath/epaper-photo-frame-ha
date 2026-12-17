@@ -5,6 +5,9 @@ configuration:
   api_token:
     name: Device API token
     description: At least 16 random characters used by the ePaper controller.
+  ota_public_key:
+    name: Public OTA signing key
+    description: EE04 pilot only. Public P-256 key (Base64 DER), never the private key. Leave empty to disable firmware updates.
   album_poll_hours:
     name: Album refresh interval
     description: Hours between checks for new album photos.

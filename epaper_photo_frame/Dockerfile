@@ -1,6 +1,6 @@
 FROM ghcr.io/home-assistant/base:3.24
 
-ARG BUILD_VERSION=0.6.21
+ARG BUILD_VERSION=0.6.22
 ARG BUILD_ARCH
 
 COPY requirements.txt /tmp/requirements.txt

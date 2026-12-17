@@ -1,4 +1,4 @@
-# EE04 / 7.3-inch controller firmware 0.2.4-ha
+# EE04 / 7.3-inch controller firmware 0.2.5-ha
 
 Controller firmware for this exact hardware combination:
 
@@ -13,7 +13,7 @@ photo selection, cropping, colour conversion and dithering. The controller
 validates and displays the prepared six-colour RAW frame, reports its state,
 and sleeps.
 
-## What version 0.2.4-ha does
+## What version 0.2.5-ha does
 
 1. Connect to 2.4 GHz Wi-Fi.
 2. Read and validate the exact `spectra_7_3_ee04` display profile, geometry,
@@ -69,7 +69,10 @@ or refreshing this panel.
 A successful first cycle prints Wi-Fi details, the selected rotation, a
 validated 192,000-byte count, and the display refresh. It also appears under
 controller telemetry in the App's Web UI. Only then change
-`ENABLE_DEEP_SLEEP` to `true` and upload again.
+`ENABLE_DEEP_SLEEP` and `FORMA_REPROVISION` to `true` and USB-upload again.
+Starting with this firmware, the USB-provisioned settings are kept in the
+frame's NVS data partition. Leave `FORMA_REPROVISION` off unless intentionally
+replacing those settings.
 
 ## KEY1: next photo
 
@@ -173,3 +176,55 @@ behaviour. Do not deliberately drain the pack just to trigger it.
 These features do not change the server protocol and can be added later. For
 the 13.3-inch 1200 x 1600 panel, use EE02 and the sibling
 `firmware/ee02_photo_frame` sketch.
+
+
+## Signed OTA pilot (7.3-inch EE04 only)
+
+**No change on the device until a USB bootstrap is explicitly installed.**
+Use Arduino ESP32 **3.3.11**, XIAO ESP32-S3 Plus with the standard 16 MiB
+flash scheme (two 2 MiB app slots), OPI PSRAM and USB CDC on boot. Keep a
+known-good USB recovery copy. Avoid **Erase All Flash** for an ordinary
+upgrade: erasing flash will also erase the NVS settings.
+
+1. Keep the private ECDSA P-256 key offline. Copy `ota.example.h` to
+   `ota.local.h` and insert only its public PEM key; set the positive
+   integer release sequence to `1`. As with normal USB setup, fill in your
+   private `secrets.h` and flash over USB. USB bootstraps must not be signed,
+   uploaded to the dashboard, or shared. The frame stores the Wi-Fi,
+   server address, device token and local options in NVS at this first boot;
+   an installed release reads NVS and doesn't need `secrets.h`.
+2. Build an **app-only** Arduino `ee04_photo_frame.ino.bin` without
+   `secrets.h`, using the same public key and a higher decimal release
+   sequence. Do not use `.merged.bin`, a bootloader image or a partitions
+   image. Sign the exact app image and stage the image and its manifest
+   using the Forma dashboard on the trusted local network.
+3. Plug in a stable USB power source. Hold **KEY1**, tap **RESET**, and
+   keep KEY1 pressed until Serial says `OTA maintenance` (about 2 seconds).
+   Release KEY1 and leave USB connected until the update completes. OTA
+   doesn't run through an ordinary timer wake, a KEY1 next-photo wake, or
+   just because a file was staged. The EE04 software does not establish that
+   USB power is actually connected, so do not use maintenance mode on battery.
+4. The frame validates the signed manifest before writing to the inactive
+   slot. Only a complete, matching size/hash and EE04 release-marker image
+   is selected for trial boot. The trial must connect, validate the device
+   profile and display the current photo before confirming the new slot; it
+   does not consume the next-photo queue. This one check can redraw the
+   current photo even inside the night window. The firmware version in
+   telemetry includes `+ota.N` for the signed release sequence.
+
+A missing/signature-invalid update does not change the current slot. A failed
+trial requests rollback; the Arduino bootloader compiled with rollback enabled
+is required to recover from an interrupted trial. Check the real board before
+releasing: valid update on stable USB; validly formatted but wrongly signed
+manifest (no slot change); interrupted download (old version stays installed);
+and a signed test app whose trial intentionally fails (old version should boot).
+Verify the subsequent timer, KEY1, night mode, battery telemetry if enabled,
+and retained Wi-Fi and token. Confirm Serial and the dashboard device report
+before considering the pilot complete.
+
+This is a local-network pilot. The HTTP device bearer token is unrelated to
+the signing key; keep the device listener private. The signature protects
+firmware integrity, not LAN traffic or physical flash access. The initial
+USB bootstrap app may still contain its private seed configuration even
+after NVS provisioning. Plan separate provisioning, stronger transport and
+hardware security review before treating this as a retail update mechanism.
