@@ -45,6 +45,23 @@ class ServiceTests(unittest.TestCase):
                 service.catalogue.get_state("display_dither_strength"), "75"
             )
 
+    def test_auto_border_has_separate_cache_and_survives_legacy_display_update(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(album_url="", api_token="0123456789abcdef",
+                                fit_mode="smart", data_dir=root)
+            service = FrameService(settings, None, Catalogue(root / "catalogue.sqlite3"),
+                                   ImagePipeline(settings.dimensions, fit_mode="smart"))
+            before = service._paths("photo-a")[1:]
+            asyncio.run(service.set_display_options("portrait", "smart", 15, 50, "auto"))
+            self.assertEqual(service.status()["smart_border"], "auto")
+            self.assertEqual(service.catalogue.get_state("display_smart_border"), "auto")
+            self.assertNotEqual(service._paths("photo-a")[1:], before)
+            asyncio.run(service.set_display_options("portrait", "smart", 15, 50))
+            self.assertEqual(service.status()["smart_border"], "auto")
+            asyncio.run(service.set_display_options("portrait", "smart", 15, 50, "white"))
+            self.assertEqual(service._paths("photo-a")[1:], before)
+
     def test_download_url_accepts_only_googleusercontent_https(self) -> None:
         self.assertEqual(
             FrameService._download_url("https://lh3.googleusercontent.com/photo"),
@@ -108,6 +125,7 @@ class ServiceTests(unittest.TestCase):
                 ("portrait", "stretch", 15, 50),
                 ("portrait", "smart", 41, 50),
                 ("portrait", "smart", 15, -1),
+                ("portrait", "smart", 15, 50, "invalid"),
             )
             for values in invalid:
                 with self.subTest(values=values), self.assertRaises(ValueError):

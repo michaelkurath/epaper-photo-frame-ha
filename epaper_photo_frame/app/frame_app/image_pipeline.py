@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from colorsys import rgb_to_hsv
 from io import BytesIO
 from math import ceil, cos, floor, radians, sin
 from pathlib import Path
@@ -28,6 +29,7 @@ SPECTRA6_PALETTE: tuple[tuple[int, int, int], ...] = (
 SMART_DEFAULT_UNUSED_PERCENT = 15
 DITHER_DEFAULT_STRENGTH = 50
 RENDER_CACHE_VERSION = "quality-v2-smart-framing"
+SMART_BORDER_MODES = {"white", "auto"}
 PREVIEW_MAPPING_KEY = "frame_preview_mapping"
 MIN_CROP_SCALE = 0.20
 MAX_CROP_SCALE = 100.0
@@ -48,6 +50,7 @@ class ImagePipeline:
         dither: bool = True,
         dither_strength: int = DITHER_DEFAULT_STRENGTH,
         smart_unused_percent: int = SMART_DEFAULT_UNUSED_PERCENT,
+        smart_border: str = "white",
         focus_point: tuple[float, float] | None = None,
         face_detector: FaceDetector | None = None,
         crop_scale: float | None = None,
@@ -57,6 +60,7 @@ class ImagePipeline:
         self.dither = dither
         self.dither_strength = dither_strength
         self.smart_unused_percent = smart_unused_percent
+        self.smart_border = smart_border
         self.smart_target_coverage = 1.0 - smart_unused_percent / 100
         self.focus_point = focus_point
         self.crop_scale = crop_scale
@@ -65,6 +69,8 @@ class ImagePipeline:
             raise ValueError("fit_mode must be cover, contain or smart")
         if not 0 <= smart_unused_percent <= 40:
             raise ValueError("smart_unused_percent must be between 0 and 40")
+        if smart_border not in SMART_BORDER_MODES:
+            raise ValueError("smart_border must be white or auto")
         if not 0 <= dither_strength <= 100:
             raise ValueError("dither_strength must be between 0 and 100")
         if focus_point and not all(0.0 <= value <= 1.0 for value in focus_point):
@@ -310,9 +316,51 @@ class ImagePipeline:
     def _fit(self, image: Image.Image) -> Image.Image:
         return self._fit_with_mapping(image)[0]
 
+    @staticmethod
+    def _edge_colour(fitted: Image.Image, bounds: tuple[int, int, int, int]) -> int:
+        """Vote on one flat panel ink using only photo edges facing the border."""
+        x0, y0, x1, y1 = bounds
+        w, h = fitted.size
+        dx = max(1, round((x1 - x0) * .04))
+        dy = max(1, round((y1 - y0) * .04))
+        # Keep hue when mapping saturated colours such as light sky blue;
+        # near-neutral, light regions default to white instead of a colour cast.
+        inks = [(i, rgb_to_hsv(*[v / 255 for v in rgb])[0])
+                for i, rgb in enumerate(SPECTRA6_PALETTE) if i >= 2]
+        sides = []
+        if x0 > 0:
+            sides.append((x0, y0, x0 + dx, y1))
+        if x1 < w:
+            sides.append((x1 - dx, y0, x1, y1))
+        if y0 > 0:
+            sides.append((x0, y0, x1, y0 + dy))
+        if y1 < h:
+            sides.append((x0, y1 - dy, x1, y1))
+        votes = [0] * len(SPECTRA6_PALETTE)
+        for box in sides:
+            # Sample a small strip per side so computation stays bounded.
+            strip = fitted.crop(box).resize((12, 12), Image.Resampling.BOX)
+            for rgb in _pixel_values(strip):
+                hue, saturation, value = rgb_to_hsv(*[v / 255 for v in rgb])
+                if value < .29 or (saturation < .20 and value < .37):
+                    ink = 1
+                elif saturation < .20:
+                    ink = 0
+                else:
+                    ink = min(inks, key=lambda item: min(abs(item[1] - hue), 1 - abs(item[1] - hue)))[0]
+                votes[ink] += 1
+        best = max(range(len(votes)), key=votes.__getitem__)
+        # Don't impose a strong accent colour if the relevant edges disagree.
+        return best if votes[best] >= .55 * sum(votes) else 0
+
     def quantize(self, source: bytes) -> Image.Image:
         with Image.open(BytesIO(source)) as opened:
             fitted, mapping = self._fit_with_mapping(opened)
+        has_border = mapping[4:] != [0, 0, 1, 1]
+        use_edge_colour = has_border and self.fit_mode == "smart" and self.smart_border == "auto"
+        w, h = self.dimensions
+        bounds = tuple(round(a * b) for a, b in zip(mapping[4:], (w, h, w, h)))
+        border_ink = self._edge_colour(fitted, bounds) if use_edge_colour else 0
         palette = self._palette_image()
         if not self.dither or self.dither_strength == 0:
             result = fitted.quantize(palette=palette, dither=Image.Dither.NONE)
@@ -321,12 +369,12 @@ class ImagePipeline:
                 nearest = fitted.quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB")
                 fitted = Image.blend(nearest, fitted, self.dither_strength / 100)
             result = fitted.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
-        if self.crop_scale is not None and self.fit_mode != "contain" and mapping[4:] != [0, 0, 1, 1]:
-            # Keep error diffusion from spilling coloured dots into the padding.
-            w, h = self.dimensions
-            x0, y0, x1, y1 = (round(a * b) for a, b in zip(mapping[4:], (w, h, w, h)))
+        if use_edge_colour or (has_border and self.crop_scale is not None and self.fit_mode != "contain"):
+            # Apply the border after quantization so photo pixels and dithering
+            # stay exactly the same and the border is a single Spectra 6 ink.
+            x0, y0, x1, y1 = bounds
             for box in ((0, 0, w, y0), (0, y1, w, h), (0, y0, x0, y1), (x1, y0, w, y1)):
-                result.paste(0, box)
+                result.paste(border_ink, box)
         result.info[PREVIEW_MAPPING_KEY] = json.dumps(mapping, separators=(",", ":"))
         return result
 

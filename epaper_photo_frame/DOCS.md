@@ -101,8 +101,12 @@ panel.
   also want to erase its value from the Home Assistant add-on configuration.
   Nothing is deleted from the original cloud albums. No firmware update is needed.
 - **Einstellungen** contains the display profile, photo adjustments and
-  schedule. Select **Anzeige übernehmen** to apply picture settings and
-  **Zur Fotovorschau** to see the result.
+  schedule. Under **Bildoptionen**, the **Intelligenter Ausschnitt** can fill
+  the free area with **Weiss** (default) or **Automatisch aus dem Foto**. Auto
+  chooses one solid Spectra 6 colour from the photo edges bordering the free
+  area; it falls back to white when there is no clear match. It does not change
+  the crop. Select **Anzeige übernehmen**, then **Zur Fotovorschau** to see
+  the same render used for the physical frame on its next refresh.
 - **Tests** contains the controller simulator. Navigating away stops automatic
   test cycles after any in-flight cycle finishes.
 

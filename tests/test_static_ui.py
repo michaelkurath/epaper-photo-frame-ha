@@ -15,7 +15,7 @@ HTML = (
 
 class StaticUiTests(unittest.TestCase):
     def test_image_quality_controls_are_present(self) -> None:
-        for control_id in ("fitMode", "unusedArea", "ditherStrength", "clearFocus",
+        for control_id in ("fitMode", "unusedArea", "smartBorder", "ditherStrength", "clearFocus",
                            "editCrop", "cropBox", "cropZoom", "saveCrop", "cancelCrop"):
             with self.subTest(control_id=control_id):
                 self.assertIn(f'id="{control_id}"', HTML)
