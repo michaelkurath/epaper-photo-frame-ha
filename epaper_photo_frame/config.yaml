@@ -1,5 +1,5 @@
 name: "ePaper Photo Frame"
-version: "0.6.16"
+version: "0.6.17"
 slug: "epaper_photo_frame"
 description: >-
   Google Photos or iCloud Shared Album, Spectra 6 image processing, and a local device API for

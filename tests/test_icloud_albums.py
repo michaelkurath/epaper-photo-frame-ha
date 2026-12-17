@@ -143,7 +143,7 @@ class MixedAlbumTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await reopened.sync())["photo_count"], 3)
                 self.assertTrue(reopened.catalogue.get_photo("icloud:two", active_only=True))
             # Start the opposite direction from fresh slots; removal never touches Apple/Google.
-            await self.service.remove_second_album()
+            await self.service.remove_album(2)
             self.service.catalogue.set_state(FIRST_ALBUM_URL_KEY, "")
             self.service.catalogue.sync_albums({1: google}, set())
 

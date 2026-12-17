@@ -5,6 +5,7 @@ import random
 import sqlite3
 import time
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from frame_app.image_pipeline import MAX_CROP_SCALE, MIN_CROP_SCALE
@@ -230,13 +231,19 @@ class Catalogue:
             self._reconcile_album_membership(db)
             return True
 
-    def remove_second_album(self) -> None:
+    def remove_album(self, slot: Literal[1, 2]) -> None:
+        prefix = "" if slot == 1 else "second_"
+        keys = tuple(prefix + name for name in ("album_id", "album_title", "last_sync", "last_error"))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("DELETE FROM album_membership WHERE slot = 2")
-            db.execute("""DELETE FROM state WHERE key IN (
-                          'second_album_url', 'second_album_id', 'second_album_title',
-                          'second_last_sync', 'second_last_error')""")
+            db.execute("DELETE FROM album_membership WHERE slot = ?", (slot,))
+            db.execute("DELETE FROM state WHERE key IN (?, ?, ?, ?)", keys)
+            if slot == 1:
+                # An empty override explicitly suppresses the legacy add-on
+                # link; a missing override would load it again at startup.
+                self._set_state_in(db, FIRST_ALBUM_URL_KEY, "")
+            else:
+                db.execute("DELETE FROM state WHERE key = ?", (SECOND_ALBUM_URL_KEY,))
             self._reconcile_album_membership(db)
 
     def photo_urls(self, photo_id: str) -> tuple[str, ...]:
@@ -718,7 +725,9 @@ class Catalogue:
         for slot, prefix in ((1, ""), (2, "second_")):
             last_sync = state.get(prefix + "last_sync")
             saved_in_dashboard = bool(state.get(FIRST_ALBUM_URL_KEY if slot == 1 else SECOND_ALBUM_URL_KEY))
-            configured = saved_in_dashboard or (slot == 1 and first_configured_in_app)
+            configured = saved_in_dashboard or (
+                slot == 1 and first_configured_in_app and FIRST_ALBUM_URL_KEY not in state
+            )
             albums.append({
                 "slot": slot,
                 "configured": configured,

@@ -93,8 +93,13 @@ panel.
   returned by the status API. Both albums feed one rotation; identical IDs from
   the same provider appear once. **Jetzt synchronisieren** checks both albums.
   If one fails, its last readable photos remain and the other album can update.
-  A replacement is saved only once it loads successfully. Removal from the
-  rotation does not touch the original album. No firmware update is needed.
+  A replacement is saved only once it loads successfully. Either slot can be
+  cleared with **Link entfernen**. Forma removes that source from its rotation
+  and queue; shared photos from the other slot and local photos are unchanged.
+  If the first link came from the add-on configuration, Forma stops using it
+  even after restart; clear the optional `album_url` setting separately if you
+  also want to erase its value from the Home Assistant add-on configuration.
+  Nothing is deleted from the original cloud albums. No firmware update is needed.
 - **Einstellungen** contains the display profile, photo adjustments and
   schedule. Select **Anzeige übernehmen** to apply picture settings and
   **Zur Fotovorschau** to see the result.

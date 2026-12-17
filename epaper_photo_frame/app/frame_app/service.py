@@ -397,16 +397,19 @@ class FrameService:
                 path.unlink(missing_ok=True)
                 count -= stat.st_size
 
+    def _first_album_url(self, override: str | None) -> str:
+        return self.settings.album_url if override is None else override
+
     async def sync(self) -> dict[str, object]:
         async with self._sync_lock:
             first_override = self.catalogue.get_state(FIRST_ALBUM_URL_KEY)
             urls = {
-                1: first_override or self.settings.album_url,
+                1: self._first_album_url(first_override),
                 2: self.catalogue.get_state(SECOND_ALBUM_URL_KEY),
             }
 
             async def fetch(slot: int) -> AlbumSnapshot:
-                legacy = self.source if slot == 1 and not first_override else None
+                legacy = self.source if slot == 1 and first_override is None else None
                 source = legacy or public_album_source(urls[slot] or "")
                 if source is None:
                     raise AlbumLinkValidationError("Unbekannter Albumlink.")
@@ -449,7 +452,7 @@ class FrameService:
                 other_url = self.catalogue.get_state(SECOND_ALBUM_URL_KEY)
                 other_album_id = self.catalogue.get_state("second_album_id")
             else:
-                other_url = self.catalogue.get_state(FIRST_ALBUM_URL_KEY) or self.settings.album_url
+                other_url = self._first_album_url(self.catalogue.get_state(FIRST_ALBUM_URL_KEY))
                 other_album_id = self.catalogue.get_state("album_id")
             duplicate = "Dieses Album ist bereits im anderen Feld eingerichtet."
             if url == other_url:
@@ -465,9 +468,9 @@ class FrameService:
             )
             return self.status()
 
-    async def remove_second_album(self) -> dict[str, object]:
+    async def remove_album(self, slot: Literal[1, 2]) -> dict[str, object]:
         async with self._sync_lock:
-            self.catalogue.remove_second_album()
+            self.catalogue.remove_album(slot)
             return self.status()
 
     async def preview_frame(self, mode: str | None = None) -> tuple[StoredPhoto, Path, Path]:

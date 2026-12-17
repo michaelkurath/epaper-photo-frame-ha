@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.17 - 2026-12-17
+
+- Remove either shared album link from **Alben**, without touching the other
+  source, local photos or the original cloud album.
+
 ## 0.6.16 - 2026-12-17
 
 - Add local family photo upload and administration with an adjustable storage
