@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.21 - 2026-12-17
+
+- Use the same Forma dashboard header and logo as the primary add-on.
+
 ## 0.6.20 - 2026-12-17
 
 - Rename the companion **Forma Dashboard 13.3** and bring it to the same app/UI

@@ -47,7 +47,7 @@ private data directory, so its albums, schedule and queue are independent.
 ## Maintenance
 
 The Docker build uses the app code from an exact upstream repository commit
-(the 0.6.20 app baseline for this release), not from the moving main branch.
+(the 0.6.21 app baseline for this release), not from the moving main branch.
 Keep this immutable pin and the companion version in sync when upgrading.
 When the pin targets an earlier commit in the same PR, use a normal merge
 that preserves the pinned commit in the default branch's history, not a squash.
