@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 from frame_app.config import Settings
 from frame_app.image_pipeline import ImagePipeline
-from frame_app.main import save_album_link
+from frame_app.main import remove_album_link, save_album_link
 from frame_app.models import AlbumSnapshot, SourcePhoto
 from frame_app.service import FrameService, AlbumLinkValidationError
 from frame_app.sources.google_photos import (
@@ -116,19 +116,59 @@ class SecondAlbumTests(unittest.IsolatedAsyncioTestCase):
         self.db.sync(album("first", "a", "shared"))
         self.db.sync_albums({2: album("second", "b", "shared")}, set(), second_url=SECOND)
         queued = self.db.queue_photo("shared")
-        status = await self.service.remove_second_album()
+        status = await self.service.remove_album(2)
         self.assertEqual(self.db.queued_photo(), queued)
         self.assertFalse(status["albums"][1]["configured"])
         self.assertEqual(status["photo_count"], 2)
         self.assertFalse(self.db.get_photo("b", active_only=True))
         self.assertEqual(self.db.photo_urls("shared"), ("https://lh3.googleusercontent.com/first/shared",))
 
+    async def test_remove_first_keeps_second_shared_and_local_photos(self):
+        self.db.sync_albums({1: album("first", "a", "shared"),
+                             2: album("second", "b", "shared")}, set(),
+                            first_url=REPLACEMENT, second_url=SECOND)
+        self.db.add_local_photo("local-test", 800, 480, 100)
+        self.db.queue_photo("a")
+        self.db.queue_photo("shared")
+        status = await remove_album_link("first", self.service)
+        self.assertFalse(status["albums"][0]["configured"])
+        self.assertIsNone(status["albums"][0]["title"])
+        self.assertTrue(status["albums"][1]["configured"])
+        self.assertEqual(self.db.get_state(SECOND_ALBUM_URL_KEY), SECOND)
+        self.assertEqual(self.db.get_state(FIRST_ALBUM_URL_KEY), "")
+        self.assertFalse(self.db.get_photo("a", active_only=True))
+        self.assertTrue(self.db.get_photo("local-test", active_only=True))
+        self.assertEqual(self.db.photo_urls("shared"),
+                         ("https://lh3.googleusercontent.com/second/shared",))
+        self.assertEqual(self.db.queued_photo()["photo_id"], "shared")
+        status = await remove_album_link("second", self.service)
+        self.assertFalse(any(slot["configured"] for slot in status["albums"]))
+        self.assertEqual(status["photo_count"], 1)
+        self.assertEqual(self.db.local_status()[0]["id"], "local-test")
+
+    async def test_removing_legacy_first_survives_restart_and_allows_readding(self):
+        self.db.sync(album("first", "a"))
+        self.assertTrue(self.service.status()["albums"][0]["from_app_configuration"])
+        await remove_album_link("first", self.service)
+        reopened = Catalogue(self.path)
+        app = FrameService(self.service.settings, self.source, reopened, self.service.pipeline)
+        with patch.object(GooglePhotosPublicAlbum, "fetch", return_value=album("first", "a")) as fetch:
+            status = await app.sync()
+            fetch.assert_not_awaited()
+            self.source.fetch.assert_not_awaited()
+            self.assertFalse(status["albums"][0]["configured"])
+            self.assertEqual(status["photo_count"], 0)
+            status = await save_album_link("first", app, {"url": FIRST})
+        self.assertTrue(status["albums"][0]["configured"])
+        self.assertFalse(status["albums"][0]["from_app_configuration"])
+        self.assertEqual(status["photo_count"], 1)
+
     async def test_removed_queued_photo_still_matches_issued_hardware_ack(self):
         self.db.sync(album("first", "a"))
         self.db.sync_albums({2: album("second", "b")}, set(), second_url=SECOND)
         queued = self.db.queue_photo("b")
         self.assertTrue(self.db.issue_photo("b", queued["delivery_id"], "manual"))
-        await self.service.remove_second_album()
+        await self.service.remove_album(2)
         self.assertIsNone(self.db.queued_photo())
         self.db.record_device_report(device_id="ee04", firmware_version=None,
                                     status="displayed", frame_id=queued["delivery_id"],

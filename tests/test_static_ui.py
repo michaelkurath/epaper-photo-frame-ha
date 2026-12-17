@@ -54,7 +54,8 @@ class StaticUiTests(unittest.TestCase):
         placement = {
             "photos": ("slideCurrent", "slideNext", "preview", "queuePhoto",
                        "clearFocus", "cropEditor", "cropBox", "cancelQueuedPhoto", "frameStatusList"),
-            "albums": ("album", "photos", "newPhotos", "lastSync", "sync", "albumMessage"),
+            "albums": ("album", "photos", "newPhotos", "lastSync", "sync", "albumMessage",
+                       "removeFirstAlbum", "removeSecondAlbum"),
             "settings": ("scheduleForm", "frameInterval", "nightStart", "nightEnd",
                          "resetSchedule", "fitMode", "orientation", "ditherStrength",
                          "displayProfile", "apply", "displayMessage"),

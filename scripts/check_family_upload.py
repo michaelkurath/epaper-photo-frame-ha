@@ -55,6 +55,8 @@ def sample(color):
 
 assert lan("/family-upload")[0] == 200
 assert lan("/api/local-photos")[0] == 404
+for slot in ("first", "second"):
+    assert lan("/api/albums/" + slot, "DELETE")[0] == 404
 assert lan("/api/local-photos/invite", "POST")[0] == 404
 assert lan("/api/family-upload", "POST", sample("orange"))[0] in {401, 403, 404}
 
@@ -76,6 +78,11 @@ code, state = admin("/api/local-photos")
 assert code == 200 and state["used_bytes"] > 0
 assert uploaded["id"] in [x["id"] for x in state["photos"]]
 assert token not in json.dumps(state)
+for slot in ("first", "second"):
+    code, status = admin("/api/albums/" + slot, "DELETE")
+    assert code == 200, (code, status)
+    assert not status["albums"][0 if slot == "first" else 1]["configured"]
+    assert uploaded["id"] in [x["id"] for x in admin("/api/local-photos")[1]["photos"]]
 code, _ = admin("/api/local-photos/" + uploaded["id"], "DELETE")
 assert code in {200, 204}, code
 code, state = admin("/api/local-photos")

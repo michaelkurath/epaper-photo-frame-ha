@@ -191,7 +191,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.16",
+    version="0.6.17",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -293,9 +293,12 @@ async def save_album_link(
         ) from exc
 
 
-@app.delete("/api/albums/second")
-async def remove_second_album(current: FrameService = Depends(_service)) -> dict[str, object]:
-    return await current.remove_second_album()
+@app.delete("/api/albums/{slot}")
+async def remove_album_link(
+    slot: Literal["first", "second"],
+    current: FrameService = Depends(_service),
+) -> dict[str, object]:
+    return await current.remove_album(1 if slot == "first" else 2)
 
 
 class LocalLimitOptions(BaseModel):
