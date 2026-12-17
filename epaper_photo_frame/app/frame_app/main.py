@@ -16,8 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
 from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE
-from frame_app.service import FrameService, AlbumLinkValidationError
-from frame_app.sources.google_photos import GooglePhotosError, GooglePhotosPublicAlbum
+from frame_app.service import FrameService, AlbumLinkValidationError, public_album_source
+from frame_app.sources.google_photos import GooglePhotosError
+from frame_app.sources.icloud import ICloudPhotosError
 from frame_app.storage import Catalogue
 
 
@@ -168,10 +169,7 @@ async def lifespan(app: FastAPI):
         dither=dither,
         dither_strength=dither_strength,
     )
-    source = (
-        GooglePhotosPublicAlbum(settings.album_url)
-        if GooglePhotosPublicAlbum.is_share_url(settings.album_url) else None
-    )
+    source = public_album_source(settings.album_url)
     pipeline = ImagePipeline(
         settings.dimensions,
         fit_mode=settings.fit_mode,
@@ -192,7 +190,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.13",
+    version="0.6.14",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -269,12 +267,12 @@ async def save_album_link(
     payload: object = Body(...),
 ) -> dict[str, object]:
     if not isinstance(payload, dict) or set(payload) != {"url"} or not isinstance(payload["url"], str):
-        raise HTTPException(status_code=422, detail="Bitte einen Google-Fotos-Freigabelink eingeben.")
+        raise HTTPException(status_code=422, detail="Bitte einen Freigabelink von Google Fotos oder iCloud eingeben.")
     try:
         return await current.save_album_link(1 if slot == "first" else 2, payload["url"])
     except AlbumLinkValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except GooglePhotosError as exc:
+    except (GooglePhotosError, ICloudPhotosError) as exc:
         raise HTTPException(
             status_code=502,
             detail="Album nicht lesbar. Der bisherige Link und seine Fotos bleiben unverändert.",

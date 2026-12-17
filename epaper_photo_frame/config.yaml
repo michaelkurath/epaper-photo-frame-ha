@@ -1,8 +1,8 @@
 name: "ePaper Photo Frame"
-version: "0.6.13"
+version: "0.6.14"
 slug: "epaper_photo_frame"
 description: >-
-  Google Photos album, Spectra 6 image processing, and a local device API for
+  Google Photos or iCloud Shared Album, Spectra 6 image processing, and a local device API for
   a DIY ePaper photo frame.
 url: "https://github.com/michaelkurath/epaper-photo-frame-ha"
 arch:

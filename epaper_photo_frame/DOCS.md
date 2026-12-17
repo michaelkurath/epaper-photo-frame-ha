@@ -17,8 +17,8 @@ perform this copy when `local_apps` is mounted as a normal directory.
 
 ## Required options
 
-- `album_url` (optional): existing installs can keep using this first Google
-  Photos share link. A first link saved under **Alben** takes precedence.
+- `album_url` (optional): existing installs can keep using their first
+  share link. Both Google Photos and public iCloud Shared Album links work here. A first link saved under **Alben** takes precedence.
   New installs can leave this blank and set both links in the dashboard.
 - `api_token`: a random secret with at least 16 characters. The same token will
   later be entered in the ESP32 firmware configuration.
@@ -85,15 +85,16 @@ panel.
 
 - **Fotos** opens first. It shows the current and next photos, photo picking,
   manual cropping, the queue, and the physical frame status.
-- **Alben** shows both Google Photos albums, their counts and last successful
-  sync. Paste or replace the first or second link in its own field.
-  Existing links are retained and not displayed in either field. Both albums
-  feed one rotation; identical Google Photos item IDs appear once. **Jetzt synchronisieren** checks both albums. If one fails,
-  it keeps its last readable photos and the other album can still update.
-  Replacing a link first checks the new album. Removing it takes photos
-  supplied only by that album out of rotation; it does not delete anything in
-  Google Photos. The link is stored locally by the app and is not returned by
-  the status API. No ESP32 firmware update is needed.
+- **Alben** accepts one share link per album without a provider selector. Either
+  slot accepts Google Photos or a public iCloud Shared Album
+  (`photos.icloud.com/shared/album/…` or `icloud.com/sharedalbum/#…`, without signing in). The
+  sources may be mixed. Private invitations and temporary iCloud Links are not
+  supported. Existing links are retained and are never displayed by the UI or
+  returned by the status API. Both albums feed one rotation; identical IDs from
+  the same provider appear once. **Jetzt synchronisieren** checks both albums.
+  If one fails, its last readable photos remain and the other album can update.
+  A replacement is saved only once it loads successfully. Removal from the
+  rotation does not touch the original album. No firmware update is needed.
 - **Einstellungen** contains the display profile, photo adjustments and
   schedule. Select **Anzeige übernehmen** to apply picture settings and
   **Zur Fotovorschau** to see the result.
@@ -225,7 +226,10 @@ commissioning steps.
 
 ## Privacy and limitations
 
-Anyone with a Google Photos share link can view that album. Paste links only into the private Home Assistant dashboard or configuration, not into this repository or its issue tracker. Google does not
-offer a supported API for reading arbitrary shared albums, so the source adapter
-uses Google's public web endpoint. It is isolated behind `PhotoSource`; if
-Google changes the endpoint, only that adapter should need an update.
+Anyone with a public album link can view that album. Use a dedicated album with
+photos you are happy to share by link, and only paste links into the private
+Home Assistant dashboard or configuration. Do not post them to GitHub. No
+Apple or Google credentials are needed. Both sources use their providers'
+undocumented public web endpoints behind `PhotoSource`; either can change or
+stop working. iCloud videos are skipped and expired iCloud image URLs are
+renewed once by resynchronizing when needed.

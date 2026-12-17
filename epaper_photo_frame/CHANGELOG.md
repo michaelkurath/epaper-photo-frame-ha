@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.14 - 2026-12-17
+
+- Both **Alben** fields now recognize Google Photos and public iCloud Shared Album links automatically. Existing album links are kept. No firmware update.
+
 ## 0.6.13 - 2026-12-15
 
 - Enlarge the manual crop beyond 100%, or fit the entire photo in one step while keeping the display aspect ratio and white padding.

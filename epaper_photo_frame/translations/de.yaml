@@ -1,7 +1,7 @@
 configuration:
   album_url:
-    name: Geteiltes Google-Photos-Album
-    description: Öffentlicher Freigabelink; es wird kein Google-Login verwendet.
+    name: Geteiltes Fotoalbum
+    description: Link zu einem ohne Anmeldung sichtbaren Google-Fotos- oder iCloud-Album.
   api_token:
     name: Geräte-API-Token
     description: Mindestens 16 zufällige Zeichen für den ePaper-Controller.

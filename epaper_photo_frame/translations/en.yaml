@@ -1,7 +1,7 @@
 configuration:
   album_url:
-    name: Shared Google Photos album URL
-    description: Public share URL; no Google login is used.
+    name: Shared photo album URL
+    description: Google Photos or iCloud Shared Album link that opens without signing in.
   api_token:
     name: Device API token
     description: At least 16 random characters used by the ePaper controller.

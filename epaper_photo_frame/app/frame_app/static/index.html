@@ -193,13 +193,13 @@
   <div id="panel-albums" class="tab-panel" role="tabpanel" aria-labelledby="tab-albums" tabindex="0" hidden>
     <div class="panel-stack">
       <section class="card" aria-labelledby="albumsTitle">
-        <h2 id="albumsTitle">Google Fotos</h2>
-        <p class="label">Der Rahmen mischt die Fotos aus beiden Alben. Doppelte Fotos erscheinen nur einmal.</p>
+        <h2 id="albumsTitle">Albumquellen</h2>
+        <p class="label">Der Rahmen mischt die Fotos aus beiden Alben. Dasselbe Foto aus derselben Quelle erscheint nur einmal.</p>
         <div class="grid">
           <div class="card"><div class="label">Fotos insgesamt</div><div class="value" id="photos">–</div></div>
           <div class="card"><div class="label">Noch nicht angezeigt</div><div class="value" id="newPhotos">–</div></div>
         </div>
-        <p class="label" id="albumLinkHelp">Nutze einen Google-Fotos-Freigabelink. Gespeicherte Links werden hier nicht angezeigt.</p>
+        <p class="label" id="albumLinkHelp">Google Fotos oder iCloud: Je Album einen Link einfügen, der ohne Anmeldung geöffnet werden kann. Gespeicherte Links bleiben verborgen.</p>
         <div class="grid album-source">
           <div class="card">
             <div class="label">Erstes Album</div>
@@ -208,7 +208,7 @@
             <p class="label" id="firstAlbumSource" hidden>Link aus der App-Konfiguration übernommen.</p>
             <form id="firstAlbumForm" class="album-form">
               <label for="firstAlbumLink">Freigabelink für das erste Album
-                <input type="password" inputmode="url" id="firstAlbumLink" placeholder="https://photos.app.goo.gl/…"
+                <input type="password" inputmode="url" id="firstAlbumLink" placeholder="Freigabelink einfügen"
                        maxlength="2048" autocapitalize="off" autocomplete="off" spellcheck="false"
                        required aria-describedby="albumLinkHelp">
               </label>
@@ -224,7 +224,7 @@
             <p class="label" id="secondAlbumStatus"></p>
             <form id="secondAlbumForm" class="album-form">
               <label for="secondAlbumLink">Freigabelink für das zweite Album
-                <input type="password" inputmode="url" id="secondAlbumLink" placeholder="https://photos.app.goo.gl/…"
+                <input type="password" inputmode="url" id="secondAlbumLink" placeholder="Freigabelink einfügen"
                        maxlength="2048" autocapitalize="off" autocomplete="off" spellcheck="false"
                        required aria-describedby="albumLinkHelp">
               </label>
@@ -508,7 +508,7 @@
     const [first, second] = data.albums;
     firstAlbumConfigured = first.configured;
     secondAlbumConfigured = second.configured;
-    byId('album').textContent = first.title || (first.configured ? 'Erstes Google-Fotos-Album' : 'Nicht eingerichtet');
+    byId('album').textContent = first.title || (first.configured ? 'Erstes Album' : 'Nicht eingerichtet');
     byId('firstAlbumSource').hidden = !first.from_app_configuration;
     byId('photos').textContent = data.photo_count;
     byId('newPhotos').textContent = data.new_photo_count;
@@ -905,7 +905,7 @@
     });
   }
   byId('removeSecondAlbum').addEventListener('click', () => {
-    if (!window.confirm('Zweites Album aus der Rotation entfernen? In Google Fotos wird nichts gelöscht.')) return;
+    if (!window.confirm('Zweites Album aus der Rotation entfernen? Im Originalalbum wird nichts gelöscht.')) return;
     updateAlbums('api/albums/second', 'DELETE', 'Album wird entfernt …', 'Zweites Album aus der Rotation entfernt.',
       {message: 'secondAlbumMessage'});
   });
