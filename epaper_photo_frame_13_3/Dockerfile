@@ -1,6 +1,6 @@
 # Use the same tested app code without duplicating its Python, web UI or rootfs.
 # Bump the full commit and app version deliberately when upgrading the companion.
-ARG FRAME_APP_COMMIT=d96c696800332f392a71f50eea790ed6698e741e
+ARG FRAME_APP_COMMIT=b6cc76d659b386b316b4516ea5836ff2cd85a077
 FROM ghcr.io/home-assistant/base:3.24 AS upstream
 
 ARG FRAME_APP_COMMIT
@@ -14,7 +14,7 @@ RUN apk add --no-cache git \
 FROM ghcr.io/home-assistant/base:3.24
 
 ARG FRAME_APP_COMMIT
-ARG BUILD_VERSION=0.6.20
+ARG BUILD_VERSION=0.6.21
 ARG BUILD_ARCH
 ENV EPAPER_DISPLAY_MODEL=spectra_13_3_ee02
 ENV EPAPER_UPLOAD_PORT_HINT=8081

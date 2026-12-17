@@ -1,5 +1,5 @@
 name: "Forma Dashboard 13.3"
-version: "0.6.20"
+version: "0.6.21"
 slug: "epaper_photo_frame_13_3"
 description: >-
   Companion for a 13.3-inch EE02 Spectra 6 frame on the same Home Assistant host.

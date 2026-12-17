@@ -9,7 +9,12 @@
     body { margin: 0; background: #101820; color: #f6f4ee; }
     main { max-width: 900px; margin: auto; padding: 24px; }
     h1 { font-size: 1.65rem; margin: 0 0 3px; }
-    .app-caption { margin: 0 0 18px; }
+    .app-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 18px; }
+    .app-caption { margin: 0; }
+    .app-brand-mark { position: relative; flex: 0 0 48px; width: 48px; height: 48px;
+      overflow: hidden; border-radius: 10px; background: #fff; }
+    .app-brand-mark img { position: absolute; top: -3px; left: -10px; width: 68px;
+      max-width: none; height: 68px; border-radius: 0; clip-path: inset(0 0 24px); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; }
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
@@ -121,8 +126,15 @@
 </head>
 <body>
 <main>
-  <h1>Forma</h1>
-  <p class="label app-caption">ePaper-Fotorahmen</p>
+  <header class="app-brand">
+    <div class="app-brand-mark" aria-hidden="true">
+      <img src="./forma-logo.png" width="68" height="68" alt="">
+    </div>
+    <div>
+      <h1>Forma</h1>
+      <p class="label app-caption">ePaper-Fotorahmen</p>
+    </div>
+  </header>
   <div class="tabs" role="tablist" aria-label="Fotorahmen-Navigation">
     <button id="tab-frame" type="button" role="tab" aria-controls="panel-frame" aria-selected="true">Vorschau</button>
     <button id="tab-photos" type="button" role="tab" aria-controls="panel-photos" aria-selected="false" tabindex="-1">Fotos</button>

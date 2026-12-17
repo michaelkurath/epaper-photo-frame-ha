@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epaper-photo-frame-ha"
-version = "0.6.20"
+version = "0.6.21"
 authors = [
   { name = "Michael Kurath" },
 ]
@@ -25,4 +25,4 @@ package-dir = {"" = "epaper_photo_frame/app"}
 where = ["epaper_photo_frame/app"]
 
 [tool.setuptools.package-data]
-frame_app = ["static/*.html"]
+frame_app = ["static/*.html", "static/*.png"]
