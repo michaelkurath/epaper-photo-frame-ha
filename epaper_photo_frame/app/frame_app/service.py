@@ -20,7 +20,9 @@ from urllib.request import Request
 from PIL import Image, ImageOps
 
 from frame_app.config import Settings
-from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE, RENDER_CACHE_VERSION
+from frame_app.image_pipeline import (
+    ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE, RENDER_CACHE_VERSION, SMART_BORDER_MODES,
+)
 from frame_app.local_photos import (
     DEFAULT_LIMIT_MIB, INVITE_KEY, LIMIT_KEY, MAX_UPLOAD, MIB, invitation_hash,
     local_base_url, normalize_photo,
@@ -174,12 +176,13 @@ class FrameService:
         focus_key = "auto" if focus is None else f"{focus[0]:.6f},{focus[1]:.6f}"
         if focus is not None and focus[2] is not None:
             focus_key += f",{focus[2]:.6f},white-padding-v1"
+        border_key = ":border-auto-v1" if self.settings.fit_mode == "smart" and self.settings.smart_border == "auto" else ""
         render_key = self._cache_key(
             f"{RENDER_CACHE_VERSION}:{photo_id}:{self.settings.display_model}:"
             f"{self.settings.orientation}:"
             f"{self.settings.fit_mode}:"
             f"{self.settings.smart_unused_percent}:{int(self.settings.dither)}:"
-            f"{self.settings.dither_strength}:{focus_key}"
+            f"{self.settings.dither_strength}:{focus_key}{border_key}"
         )
         if self._local_id(photo_id):
             folder = self.local_render_dir / photo_id
@@ -197,6 +200,7 @@ class FrameService:
         fit_mode: str,
         smart_unused_percent: int,
         dither_strength: int,
+        smart_border: str | None = None,
     ) -> None:
         if orientation not in {"portrait", "landscape"}:
             raise ValueError("orientation must be portrait or landscape")
@@ -206,12 +210,15 @@ class FrameService:
             raise ValueError("smart_unused_percent must be between 0 and 40")
         if not 0 <= dither_strength <= 100:
             raise ValueError("dither_strength must be between 0 and 100")
+        if smart_border is not None and smart_border not in SMART_BORDER_MODES:
+            raise ValueError("smart_border must be white or auto")
         async with self._frame_lock:
             self.settings = replace(
                 self.settings,
                 orientation=orientation,
                 fit_mode=fit_mode,
                 smart_unused_percent=smart_unused_percent,
+                smart_border=self.settings.smart_border if smart_border is None else smart_border,
                 dither=dither_strength > 0,
                 dither_strength=dither_strength,
             )
@@ -221,6 +228,7 @@ class FrameService:
                 dither=self.settings.dither,
                 dither_strength=self.settings.dither_strength,
                 smart_unused_percent=self.settings.smart_unused_percent,
+                smart_border=self.settings.smart_border,
             )
             self.catalogue.set_state("display_orientation", orientation)
             self.catalogue.set_state("display_fit_mode", fit_mode)
@@ -229,6 +237,8 @@ class FrameService:
             )
             self.catalogue.set_state("display_dither", str(dither_strength > 0).lower())
             self.catalogue.set_state("display_dither_strength", str(dither_strength))
+            if smart_border is not None:
+                self.catalogue.set_state("display_smart_border", smart_border)
 
     async def set_focus(
         self, x: float, y: float, *, photo_id: str | None = None,
@@ -376,6 +386,7 @@ class FrameService:
                 dither=self.settings.dither,
                 dither_strength=self.settings.dither_strength,
                 smart_unused_percent=self.settings.smart_unused_percent,
+                smart_border=self.settings.smart_border,
                 focus_point=focus[:2] if focus is not None else None,
                 crop_scale=focus[2] if focus is not None else None,
             )
@@ -554,6 +565,7 @@ class FrameService:
                 "height": self.settings.dimensions[1],
                 "fit_mode": self.settings.fit_mode,
                 "smart_unused_percent": self.settings.smart_unused_percent,
+                "smart_border": self.settings.smart_border,
                 "dither": self.settings.dither,
                 "dither_strength": self.settings.dither_strength,
                 "focus_point": (

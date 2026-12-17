@@ -348,6 +348,12 @@
               <option value="40">40 % – wenig Beschnitt</option>
             </select>
           </label>
+          <label>Randfarbe
+            <select id="smartBorder" aria-describedby="smartBorderHelp">
+              <option value="white">Weiss</option>
+              <option value="auto">Automatisch aus dem Foto</option>
+            </select>
+          </label>
           <label>Dithering-Stärke
             <select id="ditherStrength">
               <option value="0">Aus – ruhige Farbflächen</option>
@@ -359,6 +365,7 @@
           </label>
         </div>
         <p class="label" id="fitModeHelp"></p>
+        <p class="label" id="smartBorderHelp">Nur beim intelligenten Ausschnitt: Füllt freie Ränder mit Weiss oder einer passenden Farbe vom Bildrand.</p>
         <div class="controls preview-actions">
           <button type="button" id="apply" disabled>Anzeige übernehmen</button>
           <button type="button" class="secondary" id="viewPhoto">Zur Fotovorschau</button>
@@ -580,6 +587,7 @@
       byId('orientation').value = data.orientation;
       byId('fitMode').value = data.fit_mode;
       byId('unusedArea').value = String(data.smart_unused_percent ?? 15);
+      byId('smartBorder').value = data.smart_border ?? 'white';
       byId('ditherStrength').value = String(data.dither ? (data.dither_strength ?? 50) : 0);
       if (!displayOptionsLoaded) byId('apply').disabled = false;
       displayOptionsLoaded = true;
@@ -598,6 +606,7 @@
   function updateFitHelp() {
     const fit = byId('fitMode').value;
     byId('unusedArea').disabled = fit !== 'smart';
+    byId('smartBorder').disabled = fit !== 'smart';
     byId('fitModeHelp').textContent = ({
       cover: 'Randlos. Richtet den Ausschnitt auf erkannte Gesichter aus, kann aber weiterhin Teile abschneiden.',
       smart: 'Schützt erkannte Gesichter und lässt dafür bei Bedarf mehr Rand stehen.',
@@ -993,6 +1002,7 @@
           orientation: byId('orientation').value,
           fit_mode: byId('fitMode').value,
           smart_unused_percent: Number(byId('unusedArea').value),
+          smart_border: byId('smartBorder').value,
           dither_strength: Number(byId('ditherStrength').value)
         })
       });

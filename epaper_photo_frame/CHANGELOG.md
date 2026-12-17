@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.18 - 2026-12-17
+
+- Smart Crop can fill its free area with a solid Spectra 6 colour picked from the
+  adjacent photo edges. White remains the default; no change to the crop or firmware.
+
 ## 0.6.17 - 2026-12-17
 
 - Remove either shared album link from **Alben**, without touching the other

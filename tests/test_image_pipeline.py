@@ -93,6 +93,51 @@ class ImagePipelineTests(unittest.TestCase):
         self.assertEqual(fitted.getpixel((560, 240)), (255, 255, 255))
         self.assertNotEqual(fitted.getpixel((400, 479)), (255, 255, 255))
 
+    def test_smart_border_uses_adjacent_photo_edges_without_changing_crop_or_pixels(self):
+        # Sky-coloured edges with a contrasting red centre: this should pick
+        # blue from the edges, not a colour from the dominant central subject.
+        original = Image.new("RGB", (300, 600), (128, 194, 232))
+        original.paste((220, 30, 30), (30, 0, 270, 600))
+        source = BytesIO()
+        original.save(source, "PNG")
+        for strength in (0, 50, 100):
+            with self.subTest(strength=strength):
+                options = dict(fit_mode="smart", dither_strength=strength, face_detector=lambda _: [])
+                default = ImagePipeline((800, 480), **options).quantize(source.getvalue())
+                coloured = ImagePipeline((800, 480), smart_border="auto", **options).quantize(source.getvalue())
+                key = "frame_preview_mapping"
+                self.assertEqual(default.info[key], coloured.info[key])
+                x0, y0, x1, y1 = (round(v * axis) for v, axis in zip(
+                    json.loads(default.info[key])[4:], (800, 480, 800, 480)
+                ))
+                self.assertGreater(x0, 0)
+                self.assertEqual(coloured.crop((x0, y0, x1, y1)).tobytes(),
+                                 default.crop((x0, y0, x1, y1)).tobytes())
+                self.assertEqual(set(image_pixels(default.crop((0, 0, x0, 480)))), {0})
+                self.assertEqual(set(image_pixels(coloured.crop((0, 0, x0, 480)))), {4})
+                self.assertEqual(set(image_pixels(coloured.crop((x1, 0, 800, 480)))), {4})
+
+    def test_edge_ink_falls_back_on_conflicting_edges_and_does_not_apply_in_contain(self):
+        original = Image.new("RGB", (300, 600), (220, 30, 30))
+        original.paste((25, 80, 190), (150, 0, 300, 600))
+        source = BytesIO()
+        original.save(source, "PNG")
+        for fit in ("smart", "contain"):
+            with self.subTest(fit=fit):
+                image = ImagePipeline((800, 480), fit_mode=fit, smart_border="auto",
+                                      face_detector=lambda _: [], dither=False).quantize(source.getvalue())
+                self.assertEqual(image.getpixel((0, 0)), 0)
+                self.assertEqual(image.getpixel((799, 0)), 0)
+
+    def test_auto_border_leaves_borderless_smart_render_identical(self):
+        original = Image.new("RGB", (800, 480), "blue")
+        source = BytesIO()
+        original.save(source, "PNG")
+        options = dict(fit_mode="smart", face_detector=lambda _: [])
+        first = ImagePipeline((800, 480), **options).quantize(source.getvalue())
+        second = ImagePipeline((800, 480), smart_border="auto", **options).quantize(source.getvalue())
+        self.assertEqual(first.tobytes(), second.tobytes())
+
     def test_fill_honours_an_explicit_manual_focus_without_face_detection(self) -> None:
         image = Image.new("RGB", (400, 600), "blue")
         with patch.object(ImagePipeline, "_detect_faces_opencv", side_effect=AssertionError("unexpected face detection")):

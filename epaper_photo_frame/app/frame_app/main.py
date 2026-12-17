@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from frame_app.config import Settings
 from frame_app.device_protocol import device_config_payload
 from frame_app.local_photos import INVITE_KEY, MAX_LIMIT_MIB, MAX_UPLOAD
-from frame_app.image_pipeline import ImagePipeline, MAX_CROP_SCALE, MIN_CROP_SCALE
+from frame_app.image_pipeline import ImagePipeline, SMART_BORDER_MODES, MAX_CROP_SCALE, MIN_CROP_SCALE
 from frame_app.service import FrameService, AlbumLinkValidationError, public_album_source
 from frame_app.sources.google_photos import GooglePhotosError
 from frame_app.sources.icloud import ICloudPhotosError
@@ -30,6 +30,7 @@ class DisplayOptions(BaseModel):
     orientation: str
     fit_mode: str
     smart_unused_percent: int = Field(default=15, ge=0, le=40)
+    smart_border: Literal["white", "auto"] | None = None
     dither_strength: int = Field(default=50, ge=0, le=100)
 
 
@@ -145,6 +146,8 @@ async def lifespan(app: FastAPI):
         smart_unused_percent = settings.smart_unused_percent
     if not 0 <= smart_unused_percent <= 40:
         smart_unused_percent = settings.smart_unused_percent
+    stored_border = catalogue.get_state("display_smart_border")
+    smart_border = stored_border if stored_border in SMART_BORDER_MODES else settings.smart_border
     stored_dither = catalogue.get_state("display_dither")
     dither = (
         stored_dither.lower() in {"1", "true", "yes", "on"}
@@ -167,6 +170,7 @@ async def lifespan(app: FastAPI):
         orientation=orientation,
         fit_mode=fit_mode,
         smart_unused_percent=smart_unused_percent,
+        smart_border=smart_border,
         dither=dither,
         dither_strength=dither_strength,
     )
@@ -177,6 +181,7 @@ async def lifespan(app: FastAPI):
         dither=settings.dither,
         dither_strength=settings.dither_strength,
         smart_unused_percent=settings.smart_unused_percent,
+        smart_border=settings.smart_border,
     )
     service = FrameService(settings, source, catalogue, pipeline)
     task = asyncio.create_task(service.background_sync())
@@ -191,7 +196,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.17",
+    version="0.6.18",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -572,6 +577,7 @@ async def display_options(
             options.fit_mode,
             options.smart_unused_percent,
             options.dither_strength,
+            options.smart_border,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

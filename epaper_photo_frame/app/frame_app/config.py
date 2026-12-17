@@ -24,6 +24,7 @@ class Settings:
     display_model: str = DISPLAY_MODEL_13_3
     orientation: str = "portrait"
     smart_unused_percent: int = 15
+    smart_border: str = "white"
     dither: bool = True
     dither_strength: int = 50
     night_start: str = "23:00"
