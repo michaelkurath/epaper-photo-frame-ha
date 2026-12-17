@@ -7,7 +7,7 @@ private data directory, so its albums, schedule and queue are independent.
 
 ## Install when the second frame is ready
 
-1. Reload the Home Assistant app store and install **ePaper Photo Frame 13.3**
+1. Reload the Home Assistant app store and install **Forma Dashboard 13.3**
    from the same repository as the original app. Leave the original app,
    token, and controller address alone.
 2. In the new app's configuration, set a **new** randomly generated device
@@ -19,9 +19,13 @@ private data directory, so its albums, schedule and queue are independent.
    Do not change 8080 on the original app. Do not forward either port out of
    the LAN. The app dashboard is accessed through Home Assistant, not that
    device port.
-4. Start the new app and open **ePaper Frame 13.3** in the sidebar. Under
-   **Alben**, add the Google Photos share link(s) you want. Use the same album
-   link in both apps if desired; this still leaves both queues independent.
+4. Start the new app and open **Forma Dashboard 13.3** in the sidebar. Under
+   **Cloud-Alben**, add Google Photos or public iCloud album links. Using the
+   same album in both apps does not combine their queues. Under **Lokal** you
+   can upload photos, set a storage limit and create a QR invitation.
+   For the companion use `http://homeassistant.local:8081` or the Pi's private
+   IP with the companion's actual host port. Each app generates its own QR link.
+   Do not forward either port through the router.
 5. In the **EE02** controller sketch's local `secrets.h`, set the app URL to
    `http://<PI-LAN-IP>:8081` (or your chosen port) and use the **new** token.
    Do not reflash the working EE04, reuse its firmware, or copy its secrets.
@@ -43,7 +47,9 @@ private data directory, so its albums, schedule and queue are independent.
 ## Maintenance
 
 The Docker build uses the app code from an exact upstream repository commit
-(the merged 0.6.9 baseline), not from the moving main branch. The pin and
-version should be updated together when intentionally upgrading the companion.
-CI starts both variants and tests their separate device ports, tokens, output
-sizes and photo acknowledgements. That is not a physical display or Pi test.
+(the 0.6.20 app baseline for this release), not from the moving main branch.
+Keep this immutable pin and the companion version in sync when upgrading.
+When the pin targets an earlier commit in the same PR, use a normal merge
+that preserves the pinned commit in the default branch's history, not a squash.
+CI starts both variants and checks separate device ports, tokens, queues, output
+sizes, local photo storage and family upload permissions. That is not a physical display or Pi test.

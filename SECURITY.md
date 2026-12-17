@@ -25,10 +25,12 @@ Include, where possible:
 
 ## Prototype network boundary
 
-The device API on port `8080` currently uses unencrypted HTTP with bearer-token
-authentication. It is designed only for a trusted local network:
+The device API uses unencrypted HTTP with bearer-token authentication. The
+default host ports are `8080` (Forma Dashboard) and `8081` (Forma Dashboard
+13.3). The optional family upload on those ports uses a separate revocable
+token, which does not grant access to the device API or the photo library. It is designed only for a trusted local network:
 
-- do not expose port `8080` to the internet;
+- do not expose port `8080` to the internet, or the companion port `8081`;
 - do not reuse the device token for another service;
 - use a random token of at least 16 characters;
 - rotate the token if it may have been disclosed; and

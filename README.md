@@ -2,15 +2,15 @@
 
 A Home Assistant App repository for a battery-powered Spectra 6 photo frame.
 It supports the 7.3-inch 800 x 480 panel with EE04 and the 13.3-inch
-1200 x 1600 panel with EE02. The 7.3-inch App reads up to two publicly shared albums from Google Photos or iCloud,
-caches metadata and images, converts photos to the six-colour display palette,
-and serves the next frame to an ESP32-based display controller.
+1200 x 1600 panel with EE02. Each app reads up to two publicly shared albums
+from Google Photos or iCloud, caches metadata and images, converts photos to
+the six-colour display palette, and serves the next frame to its ESP32 controller.
 
 Add or replace both share links through **Cloud-Alben** in the Home Assistant sidebar.
 Existing first-album configuration is still used until replaced. The device API
 token stays in the app configuration; never commit the token or a share link.
 
-The 7.3-inch app also supports local uploads without a cloud album, including a revocable QR invitation for family members on the home network.
+Both apps also support local uploads without a cloud album, including a revocable QR invitation for family members on the home network.
 
 ## Project names
 
@@ -40,7 +40,7 @@ Assistant App store. For local development, deployment through Samba's
 ## Run two frames on one Home Assistant host
 
 Keep the original app for the existing 7.3-inch frame. Install the separate
-**ePaper Photo Frame 13.3** companion when the EE02 frame is ready. Each has its
+**Forma Dashboard 13.3** companion when the EE02 frame is ready. Each has its
 own albums, schedule, queue and device token; the companion's default host
 port is 8081 instead of 8080. See the
 [companion setup and bench checks](epaper_photo_frame_13_3/DOCS.md).
