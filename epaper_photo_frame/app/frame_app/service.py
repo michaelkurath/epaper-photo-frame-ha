@@ -70,6 +70,7 @@ class FrameService:
         self.local_dir.mkdir(parents=True, exist_ok=True)
         self.local_render_dir = settings.data_dir / "cache" / "local_rendered"
         self.local_render_dir.mkdir(parents=True, exist_ok=True)
+        self._reconcile_local_files()
         self.local_upload_lock = asyncio.Lock()
         self.render_dir = settings.data_dir / "cache" / "rendered"
         self.original_dir.mkdir(parents=True, exist_ok=True)
@@ -82,6 +83,21 @@ class FrameService:
     @staticmethod
     def _local_id(photo_id: str) -> bool:
         return bool(re.fullmatch(r"local-[a-f0-9]{32}", photo_id))
+
+    def _reconcile_local_files(self) -> None:
+        # Recover from power loss between the filesystem write and SQLite commit.
+        known = {row["id"] for row in self.catalogue.local_status()}
+        for photo_id in known.copy():
+            if self._local_id(photo_id) and not (self.local_dir / f"{photo_id}.jpg").is_file():
+                self.catalogue.remove_local_photo(photo_id)
+                known.remove(photo_id)
+        for entry in self.local_dir.iterdir():
+            if (entry.suffix in {".jpg", ".tmp"} and self._local_id(entry.stem)
+                    and not entry.is_dir() and (entry.suffix == ".tmp" or entry.stem not in known)):
+                entry.unlink()
+        for entry in self.local_render_dir.iterdir():
+            if self._local_id(entry.name) and entry.name not in known and entry.is_dir():
+                shutil.rmtree(entry)
 
     def local_photo_status(self) -> dict:
         photos = self.catalogue.local_status()

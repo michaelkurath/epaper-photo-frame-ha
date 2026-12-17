@@ -67,6 +67,22 @@ class LocalPhotoTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(raw.exists())
         self.assertIsNotNone(self.db.get_photo("cloud", active_only=True))
 
+    async def test_restart_cleans_interrupted_managed_files_but_not_unknown_data(self):
+        info = await local_photo_upload(request(image_bytes()), self.service)
+        orphan_id = "local-" + "e" * 32
+        orphan = self.service.local_dir / f"{orphan_id}.jpg"
+        partial = self.service.local_dir / f"{orphan_id}.tmp"
+        orphan.write_bytes(b"aborted")
+        partial.write_bytes(b"aborted")
+        unrelated = self.service.local_dir / "keep.jpg"
+        unrelated.write_bytes(b"unrelated")
+        self.service._paths(info["id"])[0].unlink()
+        restarted = FrameService(self.service.settings, None, self.db, self.service.pipeline)
+        self.assertEqual(restarted.local_photo_status()["photos"], [])
+        self.assertFalse(orphan.exists())
+        self.assertFalse(partial.exists())
+        self.assertTrue(unrelated.exists())
+
     async def test_new_local_upload_is_not_ordered_behind_old_cloud_timestamps(self):
         info = await local_photo_upload(request(image_bytes()), self.service)
         older = info["created_at"] - 3600
