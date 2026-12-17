@@ -13,10 +13,19 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from frame_app.config import Settings
+from frame_app.config import DISPLAY_MODEL_7_3, Settings
 from frame_app.device_protocol import device_config_payload
 from frame_app.local_photos import INVITE_KEY, MAX_LIMIT_MIB, MAX_UPLOAD
 from frame_app.image_pipeline import ImagePipeline, SMART_BORDER_MODES, MAX_CROP_SCALE, MIN_CROP_SCALE
+from frame_app.ota import (
+    MAX_IMAGE_BYTES,
+    MAX_MANIFEST_BYTES,
+    MAX_PACKAGE_BYTES,
+    NO_STORE,
+    OtaPackageError,
+    OtaStore,
+    PACKAGE_MEDIA_TYPE,
+)
 from frame_app.service import FrameService, AlbumLinkValidationError, public_album_source
 from frame_app.sources.google_photos import GooglePhotosError
 from frame_app.sources.icloud import ICloudPhotosError
@@ -196,7 +205,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Forma Dashboard",
-    version="0.6.21",
+    version="0.6.22",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -614,6 +623,79 @@ async def clear_frame_focus(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"focus_point": None}
+
+
+# Admin routes are outside /api/device/ and reachable only through HA Ingress.
+# A non-simple custom header also prevents browser cross-origin form writes.
+def _ota_admin_request(request: Request) -> None:
+    if request.headers.get("X-Forma-OTA") != "1":
+        raise HTTPException(status_code=403, detail="Update nur über das Forma-Dashboard.")
+
+
+@app.get("/api/firmware-update/staged", include_in_schema=False)
+async def staged_firmware(current: FrameService = Depends(_service)) -> JSONResponse:
+    store = OtaStore(current.settings)
+    staged = store.read()
+    return JSONResponse(
+        {
+            "supported": current.settings.display_model == DISPLAY_MODEL_7_3,
+            "enabled": store.public_key is not None,
+            "staged": {"version": staged.manifest.version, "size": staged.manifest.size} if staged else None,
+            "max_image_bytes": MAX_IMAGE_BYTES,
+            "max_manifest_bytes": MAX_MANIFEST_BYTES,
+        },
+        headers=NO_STORE,
+    )
+
+
+@app.put("/api/firmware-update/staged", include_in_schema=False)
+async def stage_firmware(request: Request, current: FrameService = Depends(_service)) -> JSONResponse:
+    _ota_admin_request(request)
+    store = OtaStore(current.settings)
+    if store.public_key is None:
+        raise HTTPException(status_code=409, detail="Der EE04-OTA-Pilot ist nicht eingerichtet.")
+    if request.headers.get("Content-Type") != PACKAGE_MEDIA_TYPE:
+        raise HTTPException(status_code=415, detail="Ungültiges Update-Format.")
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_PACKAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Das Updatepaket ist zu gross.")
+        body.extend(chunk)
+    try:
+        manifest = store.stage(bytes(body))
+    except OtaPackageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Updatepaket konnte nicht gespeichert werden.") from exc
+    return JSONResponse({"version": manifest.version, "size": manifest.size}, headers=NO_STORE)
+
+
+@app.delete("/api/firmware-update/staged", include_in_schema=False)
+async def cancel_staged_firmware(request: Request, current: FrameService = Depends(_service)) -> Response:
+    _ota_admin_request(request)
+    if current.settings.display_model != DISPLAY_MODEL_7_3:
+        raise HTTPException(status_code=404, detail="Nur für Forma 7.3 verfügbar.")
+    try:
+        OtaStore(current.settings).cancel()
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="Updatefreigabe konnte nicht entfernt werden.") from exc
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@app.get("/api/device/ota/manifest", include_in_schema=False)
+async def device_ota_manifest(current: FrameService = Depends(_device_auth)) -> Response:
+    staged = OtaStore(current.settings).read()
+    if staged is None:
+        return Response(status_code=204, headers=NO_STORE)
+    return JSONResponse(staged.manifest.model_dump(), headers=NO_STORE)
+
+
+@app.get("/api/device/ota/image/{digest}", include_in_schema=False)
+async def device_ota_image(digest: str, current: FrameService = Depends(_device_auth)) -> Response:
+    staged = OtaStore(current.settings).read()
+    if staged is None or not hmac.compare_digest(digest.encode(), staged.manifest.sha256.encode()):
+        return Response(status_code=404, headers=NO_STORE)
+    return Response(staged.image, media_type="application/octet-stream", headers=NO_STORE)
 
 
 @app.get("/api/device/config")

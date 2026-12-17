@@ -25,3 +25,7 @@
 
 // Zurich/central-European time including daylight-saving transitions.
 #define TIME_ZONE_RULE "CET-1CEST,M3.5.0,M10.5.0/3"
+
+// USB provisioning only. Existing settings are retained unless this is true.
+// Never ship or sign this credential-bearing bootstrap build as an OTA image.
+#define FORMA_REPROVISION false

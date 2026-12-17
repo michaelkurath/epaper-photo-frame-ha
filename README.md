@@ -45,6 +45,11 @@ own albums, schedule, queue and device token; the companion's default host
 port is 8081 instead of 8080. See the
 [companion setup and bench checks](epaper_photo_frame_13_3/DOCS.md).
 
+## Firmware updates over Wi-Fi
+
+Forma 7.3 (EE04) has an opt-in [signed OTA pilot](docs/forma-ee04-ota.md).
+It requires a one-time USB bootstrap; Forma 13.3 is unaffected.
+
 ## Security
 
 The controller API on port `8080` currently uses HTTP with a bearer token and

@@ -39,11 +39,11 @@ class FirmwareSourceTests(unittest.TestCase):
         source = (EE04 / "ee04_photo_frame.ino").read_text(encoding="utf-8")
         defaults = (EE04 / "secrets.example.h").read_text(encoding="utf-8")
         self.assertIn("#define ENABLE_BATTERY_TELEMETRY false", defaults)
-        self.assertIn("#if ENABLE_BATTERY_TELEMETRY", source)
+        self.assertIn("if (!gSettings.batteryTelemetry && !gSettings.lowBatteryBadgeMv) return 0;", source)
         acquire = source.index("const auto batteryMv = readBatteryVoltage();")
         wifi = source.index("if (!connectWifi())")
         self.assertLess(acquire, wifi)
-        self.assertIn('ENABLE_BATTERY_TELEMETRY ? batteryMv : 0', source)
+        self.assertIn('gSettings.batteryTelemetry ? batteryMv : 0', source)
         self.assertNotIn('"battery_percent"', source)
 
     def test_ee04_routes_key1_wake_and_usb_press_through_the_same_cycle(self) -> None:
@@ -55,16 +55,16 @@ class FirmwareSourceTests(unittest.TestCase):
         self.assertIn("gNextButton.update", source)
         self.assertIn("runCycle(photo_frame::FrameTrigger::nextButton)", source)
         self.assertIn("photo_frame::shouldAdvance(trigger, gHasDisplayedFrame)", source)
-        self.assertLess(source.index("if (isNightNow(config, sleepSeconds))"),
+        self.assertLess(source.index("if (!trial && isNightNow(config, sleepSeconds))"),
                         source.index("const FrameResult frame = downloadFrame(config, advance,"))
 
     def test_ee04_badge_defaults_off_and_shares_normal_refresh(self) -> None:
         source = (EE04 / "ee04_photo_frame.ino").read_text(encoding="utf-8")
         defaults = (EE04 / "secrets.example.h").read_text(encoding="utf-8")
-        for file in (source, defaults):
+        for file in ((EE04 / "local_config.h").read_text(encoding="utf-8"), defaults):
             self.assertIn("#define LOW_BATTERY_BADGE_MV 0", file)
-        self.assertIn("#if ENABLE_BATTERY_TELEMETRY || LOW_BATTERY_BADGE_MV > 0", source)
-        self.assertIn("batteryMv, LOW_BATTERY_BADGE_MV", source)
+        self.assertIn("if (!gSettings.batteryTelemetry && !gSettings.lowBatteryBadgeMv) return 0;", source)
+        self.assertIn("batteryMv, gSettings.lowBatteryBadgeMv", source)
         size_check = source.index("received != config.rawSize")
         badge = source.index("photo_frame::drawLowBatteryBadge(")
         refresh = source.index("epaper.refresh()")

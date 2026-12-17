@@ -43,6 +43,19 @@ wait_for_app() {
 wait_for_app 18080
 wait_for_app 18081
 
+for port in 18080 18081; do
+  for method in GET PUT DELETE; do
+    code="$(curl -sS -X "$method" -H 'X-Forma-OTA: 1' -o /dev/null -w '%{http_code}' \
+      "http://127.0.0.1:${port}/api/firmware-update/staged")"
+    test "${code}" = 404
+  done
+done
+
+test "$(curl -sS -o /dev/null -w '%{http_code}' \
+  http://127.0.0.1:18080/api/device/ota/manifest)" = 401
+test "$(curl -sS -H 'Authorization: Bearer synthetic-ee04-token-for-ci' -o /dev/null -w '%{http_code}' \
+  http://127.0.0.1:18080/api/device/ota/manifest)" = 204
+
 for container in "${primary_container}" "${companion_container}"; do
   docker exec -i "${container}" /opt/venv/bin/python - <<'PY_CHECK_LOGO'
 from io import BytesIO

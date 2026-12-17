@@ -1,5 +1,5 @@
 name: "Forma Dashboard"
-version: "0.6.21"
+version: "0.6.22"
 slug: "epaper_photo_frame"
 description: >-
   Google Photos or iCloud Shared Album, Spectra 6 image processing, and a local device API for
@@ -23,6 +23,7 @@ ports_description:
 options:
   album_url: null
   api_token: null
+  ota_public_key: null
   album_poll_hours: 6
   frame_interval_hours: 4
   fit_mode: "smart"
@@ -36,6 +37,7 @@ options:
 schema:
   album_url: "url?"
   api_token: password
+  ota_public_key: "str?"
   album_poll_hours: "int(1,168)"
   frame_interval_hours: "int(1,168)"
   fit_mode: "list(smart|cover|contain)"
