@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.19 - 2026-12-17
+
+- Open on a simpler preview; give the photo library and queue their own tabs.
+- Rename Alben to Cloud-Alben. Move frame status and the collapsed simulator to Diagnose.
+
 ## 0.6.18 - 2026-12-17
 
 - Smart Crop can fill its free area with a solid Spectra 6 colour picked from the
