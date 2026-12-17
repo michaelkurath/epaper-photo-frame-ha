@@ -1,4 +1,4 @@
-# ePaper Photo Frame for Home Assistant
+# Forma: ePaper photo frames for Home Assistant
 
 A Home Assistant App repository for a battery-powered Spectra 6 photo frame.
 It supports the 7.3-inch 800 x 480 panel with EE04 and the 13.3-inch
@@ -11,6 +11,13 @@ Existing first-album configuration is still used until replaced. The device API
 token stays in the app configuration; never commit the token or a share link.
 
 The 7.3-inch app also supports local uploads without a cloud album, including a revocable QR invitation for family members on the home network.
+
+## Project names
+
+**Forma** is the project. **Forma Dashboard** is the Home Assistant app and
+web interface. **Forma Firmware** is the code running on the ESP32.
+**Forma 7.3** is the EE04 frame; **Forma 13.3** is the planned EE02 frame.
+The technical slugs, sketch paths and firmware identifiers are unchanged.
 
 ## Repository layout
 

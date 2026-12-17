@@ -58,6 +58,12 @@ class RepositoryComplianceTests(unittest.TestCase):
         self.assertIn(f'__version__ = "{package_version}"', package_init)
         self.assertIn(f'version="{package_version}"', main)
 
+    def test_primary_addon_rebrand_preserves_home_assistant_identity_and_ports(self):
+        config = (ROOT / "epaper_photo_frame" / "config.yaml").read_text(encoding="utf-8")
+        for field in ('name: "Forma Dashboard"', 'panel_title: "Forma Dashboard"',
+                      'slug: "epaper_photo_frame"', 'ingress_port: 8099', '  8080/tcp: 8080'):
+            self.assertIn(field, config.splitlines())
+
     def test_companion_has_separate_identity_port_and_fixed_geometry(self) -> None:
         root = ROOT / "epaper_photo_frame_13_3"
         config = (root / "config.yaml").read_text(encoding="utf-8")

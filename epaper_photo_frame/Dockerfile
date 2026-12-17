@@ -1,6 +1,6 @@
 FROM ghcr.io/home-assistant/base:3.24
 
-ARG BUILD_VERSION=0.6.19
+ARG BUILD_VERSION=0.6.20
 ARG BUILD_ARCH
 
 COPY requirements.txt /tmp/requirements.txt
@@ -22,7 +22,7 @@ LABEL \
   io.hass.version="${BUILD_VERSION}" \
   io.hass.type="app" \
   io.hass.arch="${BUILD_ARCH}" \
-  org.opencontainers.image.title="Home Assistant App: ePaper Photo Frame" \
+  org.opencontainers.image.title="Home Assistant App: Forma Dashboard" \
   org.opencontainers.image.description="Shared albums to Spectra 6 photo-frame service" \
   org.opencontainers.image.source="https://github.com/michaelkurath/epaper-photo-frame-ha" \
   org.opencontainers.image.licenses="MIT"

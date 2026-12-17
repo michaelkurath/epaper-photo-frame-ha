@@ -1,4 +1,4 @@
-# Home Assistant App: ePaper Photo Frame
+# Home Assistant App: Forma Dashboard
 
 Turns a public shared Google Photos album into six-colour frames for a DIY
 Spectra 6 display. Select either the 7.3-inch 800 x 480 EE04 profile or the

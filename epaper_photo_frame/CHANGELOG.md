@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.20 - 2026-12-17
+
+- Show **Forma Dashboard** as the primary Home Assistant add-on and sidebar
+  name. Existing installations keep the same ID, settings and stored photos.
+
 ## 0.6.19 - 2026-12-17
 
 - Open on a simpler preview; give the photo library and queue their own tabs.
