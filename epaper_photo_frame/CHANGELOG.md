@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.15 - 2026-12-17
+
+- Read iCloud albums that provide only originals and JPEG thumbnails, and distinguish connection, sharing and formatting problems without exposing links.
+
 ## 0.6.14 - 2026-12-17
 
 - Both **Alben** fields now recognize Google Photos and public iCloud Shared Album links automatically. Existing album links are kept. No firmware update.

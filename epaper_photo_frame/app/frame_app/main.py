@@ -190,7 +190,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="ePaper Photo Frame",
-    version="0.6.14",
+    version="0.6.15",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -272,7 +272,20 @@ async def save_album_link(
         return await current.save_album_link(1 if slot == "first" else 2, payload["url"])
     except AlbumLinkValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (GooglePhotosError, ICloudPhotosError) as exc:
+    except ICloudPhotosError as exc:
+        # Fixed, non-sensitive messages only. Never echo the provider exception:
+        # it may contain a share URL, a signed download URL or response data.
+        hint = {
+            "access": "Apple hat keinen anonymen Zugriff auf das Album bestätigt. Prüfe den Link in einem privaten Browserfenster ohne Apple-Anmeldung.",
+            "empty": "iCloud liefert keine Fotos. Prüfe, ob mindestens ein Foto im geteilten Album ist.",
+            "network": "Home Assistant konnte keine Verbindung zu iCloud herstellen. Prüfe Internetzugang und DNS des Home-Assistant-Hosts.",
+            "timeout": "Apple hat nicht rechtzeitig geantwortet. Versuche es später erneut.",
+            "unavailable": "iCloud ist vorübergehend nicht erreichbar oder begrenzt die Anfragen. Versuche es später erneut.",
+        }.get(exc.reason, "iCloud hat ein nicht lesbares Albumformat geliefert.")
+        raise HTTPException(status_code=502, detail=(
+            hint + " Der bisherige Link und seine Fotos bleiben unverändert."
+        )) from None
+    except GooglePhotosError as exc:
         raise HTTPException(
             status_code=502,
             detail="Album nicht lesbar. Der bisherige Link und seine Fotos bleiben unverändert.",

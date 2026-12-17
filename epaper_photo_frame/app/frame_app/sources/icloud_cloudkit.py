@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request
 
@@ -19,7 +20,11 @@ class ICloudCloudKitAlbum:
     _database = "/database/1/com.apple.photos.cloud/production"
     _resolve_host = "ckdatabasews.icloud.com"
     _partition = re.compile(r"(?:p[0-9]{1,3}-)?ckdatabasews\.icloud\.com")
-    _image_fields = ("resJPEGMedRes", "resJPEGLargeRes", "resJPEGFullRes")
+    _image_fields = ("resJPEGMedRes", "resJPEGLargeRes", "resJPEGFullRes",
+                     "resOriginalRes", "resJPEGThumbRes")
+    _usable_original_types = {"public.jpeg", "public.png", "org.webmproject.webp",
+                              "image/jpeg", "image/png", "image/webp"}
+    _max_original_bytes = 30 * 1024 * 1024
     _video_types = {"public.movie", "public.video", "public.mpeg-4", "com.apple.quicktime-movie",
                     "com.apple.m4v-video"}
 
@@ -42,10 +47,11 @@ class ICloudCloudKitAlbum:
         try:
             with ICloudPublicAlbum._open(request) as response:  # no redirect of credentials
                 return ICloudPublicAlbum._decode(response)
+        except HTTPError as exc:
+            with exc:
+                raise ICloudPhotosError.from_http(exc.code) from None
         except (OSError, HTTPException, ValueError) as exc:
-            if hasattr(exc, "close"):
-                exc.close()
-            raise ICloudPhotosError("iCloud shared album could not be read") from None
+            raise ICloudPhotosError.from_transport(exc) from None
 
     def _resolve(self) -> tuple[str, str, dict]:
         query = urlencode({"remapEnums": "true", "sharing_url_key": self.key})
@@ -53,10 +59,10 @@ class ICloudCloudKitAlbum:
                           {"shortGUIDs": [{"value": self.key}]})
         results = data.get("results")
         if not isinstance(results, list) or not results or not isinstance(results[0], dict):
-            raise ICloudPhotosError("iCloud album has no anonymous access")
+            raise ICloudPhotosError("iCloud album has no anonymous access", reason="access")
         access, zone = results[0].get("anonymousPublicAccess"), results[0].get("zoneID")
         if not isinstance(access, dict) or not isinstance(zone, dict) or not zone:
-            raise ICloudPhotosError("iCloud album has no anonymous access")
+            raise ICloudPhotosError("iCloud album has no anonymous access", reason="access")
         token, partition = access.get("token"), access.get("databasePartition")
         if (not isinstance(token, str) or not token or len(token) > 8192
                 or not isinstance(partition, str)
@@ -148,34 +154,49 @@ class ICloudCloudKitAlbum:
             if cls._removed(master) or (isinstance(kind, str) and kind in cls._video_types):
                 continue
             url = None
+            width = height = None
             for field in cls._image_fields:
                 for candidate in (record, master):
                     rendition = cls._field(candidate, field)
                     if not isinstance(rendition, dict) or not isinstance(raw := rendition.get("downloadURL"), str):
                         continue
-                    file_type = cls._field(candidate, field.replace("Res", "FileType"))
+                    prefix = field.removesuffix("Res")
+                    file_type = cls._field(candidate, prefix + "FileType")
+                    if field == "resOriginalRes":
+                        # An original can be HEIC / RAW or exceed our download limit.
+                        # If it isn't a known readable type, use Apple's JPEG thumbnail.
+                        size = cls._field(candidate, prefix + "FileSize")
+                        if (not isinstance(file_type, str) or file_type.lower() not in cls._usable_original_types
+                                or type(size) is int and not 0 < size <= cls._max_original_bytes):
+                            continue
                     extension = file_type if isinstance(file_type, str) else "public.jpeg"
                     expanded = raw.replace("${f}", quote(extension, safe=""))
                     if is_icloud_image_url(expanded):
                         url = expanded
+                        width = ICloudPublicAlbum._dimension(cls._field(candidate, prefix + "Width"))
+                        height = ICloudPublicAlbum._dimension(cls._field(candidate, prefix + "Height"))
                         break
                 if url:
                     break
             if not url:
                 raise ICloudPhotosError("CloudKit did not return a readable photo")
             created = cls._field(record, "assetDate") or cls._field(master, "originalCreationDate")
-            output.append(SourcePhoto("icloud:ck:" + guid, url,
+            output.append(SourcePhoto("icloud:ck:" + guid, url, width, height,
                                       created_at=int(created) if type(created) in (float, int)
                                       and 0 <= created < 10**15 else None))
         if not output:
-            raise ICloudPhotosError("The iCloud album contains no readable photos")
+            raise ICloudPhotosError("The iCloud album contains no readable photos", reason="empty")
         return tuple(output)
 
     def _fetch_sync(self) -> AlbumSnapshot:
         host, token, zone = self._resolve()
         try:
             photos = self._photos(self._read_records(host, token, zone, changes=False))
-        except ICloudPhotosError:
+        except ICloudPhotosError as exc:
+            # A different listing endpoint can help with a format or index issue,
+            # but not if access is denied or the upstream service cannot be reached.
+            if exc.reason not in {"response", "empty"}:
+                raise
             photos = self._photos(self._read_records(host, token, zone, changes=True))
         return AlbumSnapshot("icloud:ck:" + self.key, "iCloud Fotos", photos)
 

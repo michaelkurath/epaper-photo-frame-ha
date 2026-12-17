@@ -233,3 +233,58 @@ class CloudKitTests(unittest.TestCase):
                 with self.assertRaises(ICloudPhotosError):
                     reader._fetch_sync()
                 self.assertEqual(transport.call_count, 1)
+
+
+class ICloudErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_album_errors_distinguish_cause_without_exposing_share_link(self):
+        with TemporaryDirectory() as path:
+            settings = Settings(album_url="", api_token="fixture-only-not-a-secret", data_dir=Path(path))
+            db = Catalogue(Path(path) / "catalogue.sqlite3")
+            service = FrameService(settings, None, db, ImagePipeline(settings.dimensions))
+            with patch.object(ICloudPublicAlbum, "fetch", return_value=icloud("one")):
+                await save_album_link("first", service, {"url": APPLE})
+            for reason, label in (("access", "anonymen Zugriff"), ("empty", "keine Fotos"),
+                                  ("network", "Verbindung"), ("timeout", "rechtzeitig"),
+                                  ("unavailable", "vorübergehend"), ("response", "Albumformat")):
+                with self.subTest(reason=reason), patch.object(ICloudPublicAlbum, "fetch",
+                        side_effect=ICloudPhotosError(SIGNED, reason=reason)):
+                    with self.assertRaises(HTTPException) as response:
+                        await save_album_link("first", service, {"url": APPLE + ";new"})
+                    self.assertEqual(response.exception.status_code, 502)
+                    self.assertIn(label, response.exception.detail)
+                    self.assertNotIn(SIGNED, response.exception.detail)
+                    self.assertNotIn(APPLE, response.exception.detail)
+                    self.assertEqual(db.get_state(FIRST_ALBUM_URL_KEY), APPLE)
+                    self.assertTrue(db.get_photo("icloud:one", active_only=True))
+
+    def test_transport_errors_do_not_mislabel_denial_as_network(self):
+        from urllib.error import URLError
+        self.assertEqual(ICloudPhotosError.from_http(403).reason, "access")
+        self.assertEqual(ICloudPhotosError.from_http(429).reason, "unavailable")
+        self.assertEqual(ICloudPhotosError.from_transport(URLError(TimeoutError())).reason, "timeout")
+        self.assertEqual(ICloudPhotosError.from_transport(URLError("DNS")).reason, "network")
+
+
+class CloudKitOriginalAndThumbnailTests(unittest.TestCase):
+    def test_albums_without_medium_jpeg_load_original_or_thumbnail(self):
+        from frame_app.sources.icloud_cloudkit import ICloudCloudKitAlbum
+        for original_kind, size, expected in (
+            ("public.jpeg", 52001, "original"), ("public.png", 52001, "original"),
+            ("public.heic", 52001, "thumb"), ("public.jpeg", 40 * 1024 * 1024, "thumb"),
+        ):
+            with self.subTest(original_kind=original_kind, size=size):
+                asset, master = CloudKitTests.sample()
+                fields = master["fields"]
+                del fields["resJPEGMedRes"]
+                fields.update({key: {"value": value} for key, value in {
+                    "resOriginalRes": {"downloadURL": "https://cvws-h2.icloud-content.com/S/original"},
+                    "resOriginalFileType": original_kind, "resOriginalFileSize": size,
+                    "resOriginalWidth": 1600, "resOriginalHeight": 900,
+                    "resJPEGThumbRes": {"downloadURL": "https://cvws-h2.icloud-content.com/S/thumb"},
+                    "resJPEGThumbFileType": "public.jpeg", "resJPEGThumbWidth": 320, "resJPEGThumbHeight": 180,
+                }.items()})
+                result = ICloudCloudKitAlbum._photos({asset["recordName"]: asset,
+                                                      master["recordName"]: master})
+                self.assertTrue(result[0].url.endswith("/" + expected))
+                self.assertEqual((result[0].width, result[0].height),
+                                 (1600, 900) if expected == "original" else (320, 180))
