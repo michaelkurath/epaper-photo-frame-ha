@@ -18,7 +18,7 @@ perform this copy when `local_apps` is mounted as a normal directory.
 ## Required options
 
 - `album_url` (optional): existing installs can keep using their first
-  share link. Both Google Photos and public iCloud Shared Album links work here. A first link saved under **Alben** takes precedence.
+  share link. Both Google Photos and public iCloud Shared Album links work here. A first link saved under **Cloud-Alben** takes precedence.
   New installs can leave this blank and set both links in the dashboard.
 - `api_token`: a random secret with at least 16 characters. The same token will
   later be entered in the ESP32 firmware configuration.
@@ -83,9 +83,13 @@ panel.
 
 ## Dashboard tabs
 
-- **Fotos** opens first. It shows the current and next photos, photo picking,
-  manual cropping, the queue, and the physical frame status.
-- **Alben** accepts one share link per album without a provider selector. Either
+- **Vorschau** opens first. Browse and crop the preview photo, or choose it for
+  the next refresh.
+- **Fotos** is the full library, including favourites.
+- **Warteschlange** shows what is on the physical frame and what comes next,
+  plus the editable order.
+- **Lokal** is for stored photos, storage limits and the family QR upload.
+- **Cloud-Alben** accepts one share link per album without a provider selector. Either
   slot accepts Google Photos or a public iCloud Shared Album
   (`photos.icloud.com/shared/album/…` or `icloud.com/sharedalbum/#…`, without signing in). The
   sources may be mixed. Private invitations and temporary iCloud Links are not
@@ -107,8 +111,9 @@ panel.
   area; it falls back to white when there is no clear match. It does not change
   the crop. Select **Anzeige übernehmen**, then **Zur Fotovorschau** to see
   the same render used for the physical frame on its next refresh.
-- **Tests** contains the controller simulator. Navigating away stops automatic
-  test cycles after any in-flight cycle finishes.
+- **Diagnose** shows the physical frame status. Expand **Display-Controller-Simulator**
+  to run tests. Closing it or leaving the tab stops automatic cycles after any
+  in-flight cycle finishes.
 
 ## Private family photo uploads
 
@@ -175,10 +180,10 @@ preview; it does not require a server update.
 
 ## Automatic slideshow and manual override
 
-**Bildwechsel** shows **Aktuell auf dem Rahmen** (the photo last confirmed by
+**Warteschlange → Bildwechsel** shows **Aktuell auf dem Rahmen** (the photo last confirmed by
 the physical frame) and **Als Nächstes** (the planned next photo). On an existing
 installation, the current image can remain unknown until the next confirmed
-refresh. Browsing the lower preview does not change either photo on the frame.
+refresh. Browsing **Vorschau** does not change either photo on the frame.
 
 **Automatisch** selects a photo for the scheduled rotation and holds that
 selection through app restarts and retries until a physical refresh is
@@ -201,7 +206,7 @@ the night pause and works from timer deep sleep or the USB bench mode.
 
 ## Controller simulator
 
-Open the **Tests** tab to use the simulator. Leaving this tab stops automatic
+Expand **Display-Controller-Simulator** under **Diagnose**. Closing it or leaving this tab stops automatic
 cycles after any in-flight cycle finishes. The browser simulator follows the
 planned ESP32 cycle instead of merely previewing a PNG:
 
@@ -249,7 +254,7 @@ commissioning steps.
   out to keep detected faces. At the default 15% unused area it aims for at
   least 85% coverage, but can leave a wider border to protect faces or avoid a
   severely cropped photo without reliable detection. **Ganzes Bild** never
-  crops. In either cropping mode, open **Ausschnitt wählen** in **Fotos**.
+  crops. In either cropping mode, open **Ausschnitt wählen** in **Vorschau**.
   Drag the yellow frame over the uncropped photo with a finger or mouse (or
   use arrow keys) and use **Rahmengrösse** to zoom. **Ausschnitt speichern**
   saves the exact frameless crop for this photo, overriding the automatic

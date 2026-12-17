@@ -52,21 +52,24 @@ class StaticUiTests(unittest.TestCase):
         page.feed(HTML)
         self.assertTrue(all(len(entries) == 1 for entries in page.ids.values()))
         placement = {
-            "photos": ("slideCurrent", "slideNext", "preview", "queuePhoto",
-                       "clearFocus", "cropEditor", "cropBox", "cancelQueuedPhoto", "frameStatusList"),
+            "frame": ("previewTitle", "preview", "queuePhoto", "clearFocus", "cropEditor", "cropBox"),
+            "photos": ("libraryGrid", "favoriteLibraryPhotos"),
+            "queue": ("slideCurrent", "slideNext", "libraryQueueList", "cancelQueuedPhoto"),
+            "local": ("localUploadForm", "localLimitForm", "localGrid", "localQR"),
             "albums": ("album", "photos", "newPhotos", "lastSync", "sync", "albumMessage",
                        "removeFirstAlbum", "removeSecondAlbum"),
             "settings": ("scheduleForm", "frameInterval", "nightStart", "nightEnd",
                          "resetSchedule", "fitMode", "orientation", "ditherStrength",
                          "displayProfile", "apply", "displayMessage"),
-            "tests": ("deviceToken", "runCycle", "deviceLog", "startSimulator", "stopSimulator"),
+            "tests": ("frameStatusList", "simulatorDetails", "deviceToken", "runCycle", "deviceLog",
+                      "startSimulator", "stopSimulator"),
         }
         for tab, controls in placement.items():
             with self.subTest(tab=tab):
                 tab_id, panel_id = f"tab-{tab}", f"panel-{tab}"
                 button, _ = page.ids[tab_id][0]
                 panel, _ = page.ids[panel_id][0]
-                active = tab == "photos"
+                active = tab == "frame"
                 self.assertEqual(button["role"], "tab")
                 self.assertEqual(button["aria-controls"], panel_id)
                 self.assertEqual(button["aria-selected"], str(active).lower())
@@ -80,6 +83,7 @@ class StaticUiTests(unittest.TestCase):
 
     def test_leaving_tests_stops_the_simulator(self) -> None:
         self.assertIn("selected.id !== 'tab-tests' && simulator.running", HTML)
+        self.assertIn("!event.currentTarget.open && simulator.running", HTML)
         self.assertIn("function stopSimulator()", HTML)
         self.assertIn("clearTimeout(simulator.timer)", HTML)
 

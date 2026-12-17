@@ -6,7 +6,7 @@ It supports the 7.3-inch 800 x 480 panel with EE04 and the 13.3-inch
 caches metadata and images, converts photos to the six-colour display palette,
 and serves the next frame to an ESP32-based display controller.
 
-Add or replace both share links through **Alben** in the Home Assistant sidebar.
+Add or replace both share links through **Cloud-Alben** in the Home Assistant sidebar.
 Existing first-album configuration is still used until replaced. The device API
 token stays in the app configuration; never commit the token or a share link.
 

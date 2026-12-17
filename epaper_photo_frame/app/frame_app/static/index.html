@@ -8,13 +8,17 @@
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
     body { margin: 0; background: #101820; color: #f6f4ee; }
     main { max-width: 900px; margin: auto; padding: 24px; }
-    h1 { font-size: 1.7rem; margin: 0 0 18px; }
+    h1 { font-size: 1.65rem; margin: 0 0 3px; }
+    .app-caption { margin: 0 0 18px; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; }
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
-    .tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; padding: 6px; margin-bottom: 18px; background: #1c2933; border-radius: 12px; }
-    .tabs button { min-height: 44px; min-width: 0; padding: 8px 4px; color: #f6f4ee; background: transparent; font-size: .9rem; }
+    .tabs { display: flex; gap: 4px; padding: 6px; margin-bottom: 18px;
+      overflow-x: auto; scrollbar-width: thin; scrollbar-color: #526675 #1c2933;
+      background: #1c2933; border-radius: 12px; }
+    .tabs button { flex: 1 0 auto; white-space: nowrap; }
+    .tabs button { min-height: 44px; min-width: 0; padding: 8px 12px; color: #f6f4ee; background: transparent; font-size: .9rem; }
     .tabs button:hover { background: #314453; }
     .tabs button[aria-selected="true"] { background: #ffcc33; color: #172029; }
     .tabs button:focus-visible, .tab-panel:focus-visible { outline: 2px solid #f6f4ee; outline-offset: 2px; }
@@ -28,7 +32,11 @@
     .album-form { display: grid; gap: 10px; margin-top: 12px; }
     .album-form .controls { margin: 0; }
     .album-form p { margin: 0; }
-    @media (max-width: 510px) { .tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 510px) {
+      main { padding: 14px; }
+      .tabs { margin-bottom: 14px; flex-wrap: wrap; overflow-x: visible; }
+      .tabs button { font-size: .85rem; padding-inline: 8px; }
+    }
     .slideshow h2 { margin: 0 0 12px; font-size: 1.2rem; }
     .slideshow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .slideshow figure { margin: 0; min-width: 0; }
@@ -37,7 +45,18 @@
     .slideshow-image img { width: 100%; height: 100%; min-height: 0; object-fit: contain; border-radius: 0; background: transparent; }
     .slideshow-image .label { padding: 6px; text-align: center; }
     .slideshow #photoQueueStatus { margin-bottom: 0; }
-    .preview { display: grid; grid-template-columns: minmax(220px, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
+    .preview-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(220px, 1fr);
+      gap: 18px; align-items: start; }
+    .preview-controls .controls { margin-bottom: 10px; }
+    .preview-controls #focusHelp { margin: 0 0 8px; }
+    .preview-stage { min-width: 0; }
+    #preview { max-height: 60vh; object-fit: contain; background: #101820; }
+    #preview:not([src]) { display: none; }
+    #previewTitle:focus { outline: none; }
+    #simulatorDetails > summary { cursor: pointer; font-weight: 650; }
+    #simulatorDetails[open] > summary { margin-bottom: 12px; }
+    .album-summary { display: flex; gap: 8px 16px; flex-wrap: wrap; margin: 12px 0; }
+    .album-source > .card { box-shadow: none; border: 1px solid #526675; min-width: 0; }
     img { width: 100%; height: auto; background: white; border-radius: 10px; }
     button { border: 0; border-radius: 9px; padding: 12px 16px; font: inherit; font-weight: 650; background: #ffcc33; color: #172029; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
@@ -83,7 +102,7 @@
     .compact { padding: 8px 11px; font-size: .85rem; }
     #message { min-height: 1.5em; color: #a8bac6; }
     .error { color: #ff8b8b !important; }
-    @media (max-width: 680px) { .preview, .device-settings { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 680px) { .preview-layout, .device-settings { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 480px) { .settings, .schedule-grid { grid-template-columns: minmax(0, 1fr); } }
     .library-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(135px,1fr)); gap:12px; margin:12px 0; }
   .library-item { min-width:0; border:1px solid currentColor; border-radius:8px; padding:6px; }
@@ -102,15 +121,79 @@
 </head>
 <body>
 <main>
-  <h1>ePaper Photo Frame</h1>
+  <h1>Forma</h1>
+  <p class="label app-caption">ePaper-Fotorahmen</p>
   <div class="tabs" role="tablist" aria-label="Fotorahmen-Navigation">
-    <button id="tab-photos" type="button" role="tab" aria-controls="panel-photos" aria-selected="true">Fotos</button>
-    <button id="tab-albums" type="button" role="tab" aria-controls="panel-albums" aria-selected="false" tabindex="-1">Alben</button>
+    <button id="tab-frame" type="button" role="tab" aria-controls="panel-frame" aria-selected="true">Vorschau</button>
+    <button id="tab-photos" type="button" role="tab" aria-controls="panel-photos" aria-selected="false" tabindex="-1">Fotos</button>
+    <button id="tab-queue" type="button" role="tab" aria-controls="panel-queue" aria-selected="false" tabindex="-1">Warteschlange</button>
+    <button id="tab-albums" type="button" role="tab" aria-controls="panel-albums" aria-selected="false" tabindex="-1">Cloud-Alben</button>
     <button id="tab-local" type="button" role="tab" aria-controls="panel-local" aria-selected="false" tabindex="-1">Lokal</button>
     <button id="tab-settings" type="button" role="tab" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Einstellungen</button>
-    <button id="tab-tests" type="button" role="tab" aria-controls="panel-tests" aria-selected="false" tabindex="-1">Tests</button>
+    <button id="tab-tests" type="button" role="tab" aria-controls="panel-tests" aria-selected="false" tabindex="-1">Diagnose</button>
   </div>
-  <div id="panel-photos" class="tab-panel" role="tabpanel" aria-labelledby="tab-photos" tabindex="0">
+  <div id="panel-frame" class="tab-panel" role="tabpanel" aria-labelledby="tab-frame" tabindex="0">
+    <div class="panel-stack">
+      <section class="card" aria-labelledby="previewTitle">
+        <h2 id="previewTitle" tabindex="-1">Fotovorschau</h2>
+        <div class="preview-layout">
+          <div class="preview-stage">
+            <img id="preview" alt="Sechsfarben-Vorschau">
+          </div>
+          <div class="preview-controls">
+            <div class="controls" aria-label="Foto auswählen">
+              <button type="button" class="secondary compact frame" data-action="previous">← Vorheriges</button>
+              <button type="button" class="secondary compact frame" data-action="random">Zufällig</button>
+              <button type="button" class="secondary compact frame" data-action="next">Nächstes →</button>
+            </div>
+            <div class="controls">
+              <button type="button" id="queuePhoto" disabled>Dieses Foto als Nächstes anzeigen</button>
+            </div>
+            <p class="label" id="previewQueueMessage" role="status" hidden></p>
+            <p class="label" id="focusHelp">Der automatische Ausschnitt ist aktiv.</p>
+            <div class="controls">
+              <button id="editCrop" type="button" class="secondary compact" aria-controls="cropEditor" aria-expanded="false" disabled>Ausschnitt wählen</button>
+              <button id="clearFocus" type="button" class="secondary compact" disabled>Zurück zu Automatik</button>
+            </div>
+            <p id="message" role="status">Status wird geladen …</p>
+          </div>
+        </div>
+          <section id="cropEditor" aria-label="Manueller Bildausschnitt" hidden>
+            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger, Maus oder Pfeiltasten. Mit dem Regler kannst du ihn vergrössern. Ausserhalb des Fotos wird die eingestellte Randfarbe verwendet.</p>
+            <div id="cropStage" hidden>
+              <img id="cropSource" alt="Unbeschnittene Vorschau des ausgewählten Fotos" draggable="false">
+              <button id="cropBox" type="button" aria-label="Ausschnittrahmen verschieben" aria-describedby="cropHelp"></button>
+            </div>
+            <label id="cropZoomLabel" for="cropZoom">Rahmengrösse <output id="cropSize" for="cropZoom">100 %</output>
+              <input id="cropZoom" type="range" min="20" max="180" value="100" disabled>
+            </label>
+            <div class="controls">
+              <button id="fitFullCrop" type="button" class="secondary compact" disabled>Ganzes Foto einpassen</button>
+              <button id="saveCrop" type="button" disabled>Ausschnitt speichern</button>
+              <button id="cancelCrop" type="button" class="secondary">Abbrechen</button>
+            </div>
+            <p class="label" id="cropMessage" role="status"></p>
+          </section>
+      </section>
+    </div>
+  </div>
+  <div id="panel-photos" class="tab-panel" role="tabpanel" aria-labelledby="tab-photos" tabindex="0" hidden>
+    <div class="panel-stack">
+      <section class="card" aria-labelledby="libraryTitle">
+        <h2 id="libraryTitle">Fotobibliothek</h2>
+        <div class="controls" aria-label="Fotoansicht">
+          <button id="allLibraryPhotos" type="button" class="secondary compact" aria-pressed="true">Alle Fotos</button>
+          <button id="favoriteLibraryPhotos" type="button" class="secondary compact" aria-pressed="false">Favoriten</button>
+          <button id="reloadLibrary" type="button" class="secondary compact">Aktualisieren</button>
+        </div>
+        <p id="librarySummary" class="label"></p>
+        <div id="libraryGrid" class="library-grid"></div>
+        <button id="libraryMore" type="button" class="secondary compact" hidden>Weitere Fotos laden</button>
+        <p id="libraryStatus" class="label" role="status">Wird geladen …</p>
+      </section>
+    </div>
+  </div>
+  <div id="panel-queue" class="tab-panel" role="tabpanel" aria-labelledby="tab-queue" tabindex="0" hidden>
     <div class="panel-stack">
       <section class="card slideshow" aria-labelledby="slideshowTitle">
         <h2 id="slideshowTitle">Bildwechsel</h2>
@@ -133,73 +216,16 @@
         <ol id="libraryQueueList" class="library-queue" aria-labelledby="libraryQueueTitle"></ol>
         <p id="libraryQueueEmpty" class="label">Noch keine Fotos eingereiht.</p>
       </section>
-      <section class="card" aria-labelledby="libraryTitle">
-        <h2 id="libraryTitle">Fotobibliothek</h2>
-        <div class="controls" aria-label="Fotoansicht">
-          <button id="allLibraryPhotos" type="button" class="secondary compact" aria-pressed="true">Alle Fotos</button>
-          <button id="favoriteLibraryPhotos" type="button" class="secondary compact" aria-pressed="false">Favoriten</button>
-          <button id="reloadLibrary" type="button" class="secondary compact">Aktualisieren</button>
-        </div>
-        <p id="librarySummary" class="label"></p>
-        <div id="libraryGrid" class="library-grid"></div>
-        <button id="libraryMore" type="button" class="secondary compact" hidden>Weitere Fotos laden</button>
-        <p id="libraryStatus" class="label" role="status">Wird geladen …</p>
-      </section>
-      <section class="preview">
-        <div class="card">
-          <div class="label">Vorschau · Foto auswählen</div>
-          <img id="preview" alt="Sechsfarben-Vorschau">
-          <p class="label" id="focusHelp">Der automatische Ausschnitt ist aktiv.</p>
-          <div class="controls">
-            <button id="editCrop" type="button" class="secondary compact" aria-controls="cropEditor" aria-expanded="false" disabled>Ausschnitt wählen</button>
-            <button id="clearFocus" type="button" class="secondary compact" disabled>Zurück zu Automatik</button>
-          </div>
-          <section id="cropEditor" aria-label="Manueller Bildausschnitt" hidden>
-            <p class="label" id="cropHelp">Ziehe den gelben Rahmen mit Finger, Maus oder Pfeiltasten. Mit dem Regler kannst du ihn vergrössern. Ausserhalb des Fotos bleibt der Ausschnitt weiss.</p>
-            <div id="cropStage" hidden>
-              <img id="cropSource" alt="Unbeschnittene Vorschau des ausgewählten Fotos" draggable="false">
-              <button id="cropBox" type="button" aria-label="Ausschnittrahmen verschieben" aria-describedby="cropHelp"></button>
-            </div>
-            <label id="cropZoomLabel" for="cropZoom">Rahmengrösse <output id="cropSize" for="cropZoom">100 %</output>
-              <input id="cropZoom" type="range" min="20" max="180" value="100" disabled>
-            </label>
-            <div class="controls">
-              <button id="fitFullCrop" type="button" class="secondary compact" disabled>Ganzes Foto einpassen</button>
-              <button id="saveCrop" type="button" disabled>Ausschnitt speichern</button>
-              <button id="cancelCrop" type="button" class="secondary">Abbrechen</button>
-            </div>
-            <p class="label" id="cropMessage" role="status"></p>
-          </section>
-        </div>
-        <div class="card">
-          <div class="controls">
-            <button class="secondary frame" data-action="previous">← Vorheriges</button>
-            <button class="secondary frame" data-action="random">Zufällig</button>
-            <button class="secondary frame" data-action="next">Nächstes →</button>
-          </div>
-          <div class="controls">
-            <button id="queuePhoto" class="secondary" disabled>Dieses Foto als Nächstes anzeigen</button>
-          </div>
-          <p id="message" role="status">Status wird geladen …</p>
-          <p class="label">Die Vorschau nutzt genau dieselben sechs Farben wie der Display-Export.</p>
-        </div>
-      </section>
-      <section class="card frame-status" aria-labelledby="frameStatusTitle">
-        <h2 id="frameStatusTitle">Fotorahmen</h2>
-        <p class="label" id="frameStatusMessage" role="status">Rahmenstatus wird geladen …</p>
-        <div id="frameStatusList"></div>
-      </section>
     </div>
   </div>
   <div id="panel-albums" class="tab-panel" role="tabpanel" aria-labelledby="tab-albums" tabindex="0" hidden>
     <div class="panel-stack">
       <section class="card" aria-labelledby="albumsTitle">
-        <h2 id="albumsTitle">Albumquellen</h2>
-        <p class="label">Der Rahmen mischt die Fotos aus beiden Alben. Dasselbe Foto aus derselben Quelle erscheint nur einmal.</p>
-        <div class="grid">
-          <div class="card"><div class="label">Fotos insgesamt</div><div class="value" id="photos">–</div></div>
-          <div class="card"><div class="label">Noch nicht angezeigt</div><div class="value" id="newPhotos">–</div></div>
-        </div>
+        <h2 id="albumsTitle">Cloud-Alben</h2>
+        <p class="label album-summary">
+          <span><strong id="photos">–</strong> Fotos in der Bibliothek</span>
+          <span><strong id="newPhotos">–</strong> noch nicht angezeigt</span>
+        </p>
         <p class="label" id="albumLinkHelp">Google Fotos oder iCloud: Je Album einen Link einfügen, der ohne Anmeldung geöffnet werden kann. Gespeicherte Links bleiben verborgen.</p>
         <div class="grid album-source">
           <div class="card">
@@ -376,9 +402,14 @@
   </div>
   <div id="panel-tests" class="tab-panel" role="tabpanel" aria-labelledby="tab-tests" tabindex="0" hidden>
     <div class="panel-stack">
-      <section class="card" aria-labelledby="simulatorTitle">
-        <h2 id="simulatorTitle">Display-Controller-Simulator</h2>
-        <p class="label">Simuliert Aufwachen, Nachtpause, RAW-Download, Datenprüfung, Display-Refresh, Statusmeldung und Deep Sleep. Der Token wird nicht gespeichert. Beim Verlassen dieses Reiters stoppt die Automatik.</p>
+      <section class="card frame-status" aria-labelledby="frameStatusTitle">
+        <h2 id="frameStatusTitle">Rahmenstatus</h2>
+        <p class="label" id="frameStatusMessage" role="status">Rahmenstatus wird geladen …</p>
+        <div id="frameStatusList"></div>
+      </section>
+      <details id="simulatorDetails" class="card">
+        <summary>Display-Controller-Simulator</summary>
+        <p class="label">Testet einen Anzeigezyklus ohne physischen Rahmen. Der Token wird nicht gespeichert.</p>
         <div class="device-settings">
           <label>Geräte-API-Token
             <input id="deviceToken" type="password" autocomplete="off" placeholder="Geräte-API-Token">
@@ -408,7 +439,7 @@
         <div id="deviceResult" class="result">Noch kein Controller-Zyklus durchgeführt.</div>
         <canvas id="deviceCanvas" aria-label="Aus RAW-Daten rekonstruierter Display-Frame"></canvas>
         <div id="deviceLog" class="result">Protokoll ist leer.</div>
-      </section>
+      </details>
     </div>
   </div>
   <template id="frameStatusTemplate">
@@ -436,14 +467,15 @@
   const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
   function selectTab(selected) {
     if (selected.id !== 'tab-tests' && simulator.running) stopSimulator();
-    if (selected.id !== 'tab-photos' && cropEdit) closeCropEditor();
+    if (selected.id !== 'tab-frame' && cropEdit) closeCropEditor();
     for (const tab of tabs) {
       const active = tab === selected;
       tab.setAttribute('aria-selected', String(active));
       tab.tabIndex = active ? 0 : -1;
       byId(tab.getAttribute('aria-controls')).hidden = !active;
     }
-    selected.focus();
+    selected.focus({preventScroll:true});
+    selected.scrollIntoView({block:'nearest', inline:'nearest'});
     if (selected.id === 'tab-local') reloadLocal().catch(reportLocalError);
   }
   tabs.forEach((tab, index) => {
@@ -460,7 +492,7 @@
       selectTab(tabs[target]);
     });
   });
-  byId('viewPhoto').addEventListener('click', () => selectTab(byId('tab-photos')));
+  byId('viewPhoto').addEventListener('click', () => selectTab(byId('tab-frame')));
   function setPanelMessage(id, text, failed = false) {
     const status = byId(id);
     status.textContent = text;
@@ -825,6 +857,9 @@
   }
   function showPhotoQueue() {
     byId('queuePhoto').disabled = !queueLoaded || queueBusy || previewNavigating || !previewPhotoId || previewPhotoId === pendingPhotoId;
+    const previewQueued = Boolean(previewPhotoId && previewPhotoId === pendingPhotoId);
+    byId('previewQueueMessage').hidden = !previewQueued;
+    if (previewQueued) setPanelMessage('previewQueueMessage', 'Dieses Foto ist als Nächstes vorgemerkt.');
     byId('manualOverrideControls').hidden = !pendingPhotoId;
     byId('cancelQueuedPhoto').disabled = queueBusy;
     if (!queueLoaded) return;
@@ -894,7 +929,7 @@
     }
   }
   async function updatePhotoQueue(method, photoId) {
-    if (queueBusy) return;
+    if (queueBusy) return false;
     ++queueRequest;
     queueBusy = true;
     showPhotoQueue();
@@ -917,9 +952,15 @@
       if (failed) showPhotoQueueError();
       else await Promise.all([refreshPhotoQueue(), loadLibraryOrder()]);
     }
+    return !failed;
   }
-  byId('queuePhoto').addEventListener('click', () => {
-    if (previewPhotoId) updatePhotoQueue('PUT', previewPhotoId);
+  byId('queuePhoto').addEventListener('click', async () => {
+    if (!previewPhotoId) return;
+    const saved = await updatePhotoQueue('PUT', previewPhotoId);
+    if (!saved) {
+      byId('previewQueueMessage').hidden = false;
+      setPanelMessage('previewQueueMessage', 'Foto konnte nicht vorgemerkt werden.', true);
+    }
   });
   byId('cancelQueuedPhoto').addEventListener('click', () => updatePhotoQueue('DELETE'));
   setInterval(refreshPhotoQueue, 30000);
@@ -1241,6 +1282,9 @@
     runControllerCycle();
   });
   byId('stopSimulator').addEventListener('click', stopSimulator);
+  byId('simulatorDetails').addEventListener('toggle', event => {
+    if (!event.currentTarget.open && simulator.running) stopSimulator();
+  });
   let libraryFavorites = false, libraryOffset = 0, libraryTotal = 0, libraryGeneration = 0;
   let libraryRows = [], libraryOrder = [], libraryBusy = false, libraryDrag = null;
   const libraryThumb = id => api('api/photos/' + encodeURIComponent(id) + '/thumbnail.jpg');
@@ -1294,12 +1338,15 @@
       });
       star.setAttribute('aria-pressed', String(photo.favorite));
       const queued = libraryOrder.includes(id);
-      const add = libraryButton(queued ? 'Eingereiht' : '+ Queue', 'Einreihen: ' + id, () => saveLibraryOrder([...libraryOrder, id]));
+      const add = libraryButton(queued ? 'Eingereiht' : '+ Einreihen', 'Einreihen: ' + id, () => saveLibraryOrder([...libraryOrder, id]));
       add.disabled = queued;
       const next = libraryButton('Als Nächstes', 'Als Nächstes anzeigen: ' + id, async () => {
         if (libraryBusy || queueBusy) return;
         libraryBusy = true;
-        try { await updatePhotoQueue('PUT', id); }
+        try {
+          const saved = await updatePhotoQueue('PUT', id);
+          setPanelMessage('libraryStatus', saved ? 'Als Nächstes vorgemerkt.' : 'Foto konnte nicht vorgemerkt werden.', !saved);
+        }
         finally { libraryBusy = false; await loadLibraryOrder(); }
       });
       const open = libraryButton('', 'Vorschau öffnen: ' + id, async () => {
@@ -1308,8 +1355,10 @@
         try {
           await libraryJSON('api/frame/select', {photo_id:id}, 'POST');
           await refresh();
-          byId('preview').scrollIntoView({block:'start'});
-          byId('editCrop').focus({preventScroll:true});
+          if (byId('tab-photos').getAttribute('aria-selected') === 'true') {
+            selectTab(byId('tab-frame'));
+            byId('previewTitle').focus();
+          }
         } catch (_) { setPanelMessage('libraryStatus', 'Vorschau konnte nicht geöffnet werden.', true); }
         finally { previewNavigating = false; showPhotoQueue(); showFocus(); }
       });
@@ -1472,7 +1521,7 @@
       const preview = document.createElement('button'); preview.textContent = 'Vorschau'; preview.type = 'button';
       preview.addEventListener('click', () => localAction('localStatus', async () => {
         await libraryJSON('api/frame/select', {photo_id:item.id}, 'POST');
-        selectTab(byId('tab-photos'));
+        selectTab(byId('tab-frame'));
         await refresh();
       }));
       const remove = document.createElement('button'); remove.textContent = 'Löschen'; remove.type = 'button';
