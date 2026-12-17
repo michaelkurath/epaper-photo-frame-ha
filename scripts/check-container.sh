@@ -43,6 +43,22 @@ wait_for_app() {
 wait_for_app 18080
 wait_for_app 18081
 
+for container in "${primary_container}" "${companion_container}"; do
+  docker exec -i "${container}" /opt/venv/bin/python - <<'PY_CHECK_LOGO'
+from io import BytesIO
+from urllib.request import urlopen
+from PIL import Image
+
+with urlopen("http://127.0.0.1:8000/", timeout=10) as response:
+    assert b'src="./forma-logo.png"' in response.read()
+with urlopen("http://127.0.0.1:8000/forma-logo.png", timeout=10) as response:
+    assert response.headers.get_content_type() == "image/png"
+    with Image.open(BytesIO(response.read())) as logo:
+        assert logo.size == (320, 320)
+        logo.verify()
+PY_CHECK_LOGO
+done
+
 docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${primary_container}" \
   /opt/venv/bin/python - /data ee04 red black < "${project_root}/scripts/seed_frame_fixture.py"
 docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${companion_container}" \

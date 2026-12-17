@@ -1,6 +1,8 @@
 from html.parser import HTMLParser
 from pathlib import Path
 import unittest
+from urllib.parse import urljoin
+from PIL import Image
 
 
 HTML = (
@@ -14,6 +16,18 @@ HTML = (
 
 
 class StaticUiTests(unittest.TestCase):
+    def test_brand_logo_preserves_the_accessible_heading_and_uses_ingress_path(self) -> None:
+        self.assertIn('<h1>Forma</h1>', HTML)
+        self.assertIn('class="app-brand-mark" aria-hidden="true"', HTML)
+        self.assertIn('src="./forma-logo.png" width="68" height="68" alt=""', HTML)
+        ingress = "http://example.test/api/hassio_ingress/token/"
+        self.assertEqual(urljoin(ingress, "./forma-logo.png"), ingress + "forma-logo.png")
+        path = Path(__file__).parents[1] / "epaper_photo_frame/app/frame_app/static/forma-logo.png"
+        self.assertLess(path.stat().st_size, 20_000)
+        with Image.open(path) as logo:
+            self.assertEqual(logo.size, (320, 320))
+            logo.verify()
+
     def test_image_quality_controls_are_present(self) -> None:
         for control_id in ("fitMode", "unusedArea", "smartBorder", "ditherStrength", "clearFocus",
                            "editCrop", "cropBox", "cropZoom", "saveCrop", "cancelCrop"):

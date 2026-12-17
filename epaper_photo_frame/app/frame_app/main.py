@@ -196,7 +196,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Forma Dashboard",
-    version="0.6.20",
+    version="0.6.21",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -212,6 +212,14 @@ async def health() -> dict[str, str]:
 async def dashboard() -> str:
     template = Path(__file__).parent / "static" / "index.html"
     return template.read_text(encoding="utf-8")
+
+
+@app.get("/forma-logo.png", include_in_schema=False)
+async def dashboard_logo() -> FileResponse:
+    return FileResponse(
+        Path(__file__).parent / "static" / "forma-logo.png",
+        media_type="image/png",
+    )
 
 
 @app.get("/api/frame-status")

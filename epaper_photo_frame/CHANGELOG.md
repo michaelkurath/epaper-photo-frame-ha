@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.21 - 2026-12-17
+
+- Show the Forma logo in the dashboard header, without an external image request.
+
 ## 0.6.20 - 2026-12-17
 
 - Show **Forma Dashboard** as the primary Home Assistant add-on and sidebar
