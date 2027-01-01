@@ -294,3 +294,7 @@ downloaded from pinned public sources with SHA-256 checks at local image build
 time; inference itself is offline. The U²-Net-p export's exact conversion
 provenance has not yet been established for commercial redistribution; see
 THIRD_PARTY_NOTICES.md. Benchmark on the target Pi before enabling by default.
+
+### Optional HQ dithering
+
+Under Settings → Anzeige, select HQ – OpenDisplay. Standard remains the default. Try 100% for photographs; reduce strength for less mixed colours or set 0% to disable dithering. HQ uses Burkes error diffusion, measured colour matching, tone/gamut compression and two maximum Direct Binary Search passes. It runs locally on the server, not the ESP32. The measured Waveshare 7.3-inch profile is only a provisional starting point for EE04 and EE02; 13.3-inch specific and individual panel calibration are not yet verified. The preview uses measured RGB approximations and is not a physical display measurement. Original photos, crop and queue are unchanged; choose Standard to revert.

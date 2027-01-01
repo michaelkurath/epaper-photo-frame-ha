@@ -392,6 +392,12 @@
               <option value="auto">Automatisch aus dem Foto</option>
             </select>
           </label>
+          <label>Dithering-Verfahren
+            <select id="ditherEngine" aria-describedby="ditherEngineHelp">
+              <option value="legacy">Standard (Floyd–Steinberg)</option>
+              <option value="hq">HQ – OpenDisplay (experimentell)</option>
+            </select>
+          </label>
           <label>Dithering-Stärke
             <select id="ditherStrength">
               <option value="0">Aus – ruhige Farbflächen</option>
@@ -402,6 +408,7 @@
             </select>
           </label>
         </div>
+        <p class="label" id="ditherEngineHelp">HQ nutzt gemessene Farben, sanfte Tonwertkorrektur und eine zusätzliche Verfeinerung. Für Fotos zuerst 100 % testen. Die Berechnung kann länger dauern; die Farbkalibrierung ist vorläufig.</p>
         <p class="label" id="fitModeHelp"></p>
         <p class="label" id="smartBorderHelp">Nur beim intelligenten Ausschnitt: Füllt freie Ränder mit Weiss oder einer passenden Farbe vom Bildrand.</p>
         <div class="controls preview-actions">
@@ -632,6 +639,7 @@
       byId('fitMode').value = data.fit_mode;
       byId('unusedArea').value = String(data.smart_unused_percent ?? 15);
       byId('smartBorder').value = data.smart_border ?? 'white';
+      byId('ditherEngine').value = data.dither_engine ?? 'legacy';
       byId('ditherStrength').value = String(data.dither ? (data.dither_strength ?? 50) : 0);
       if (!displayOptionsLoaded) byId('apply').disabled = false;
       displayOptionsLoaded = true;
@@ -1056,7 +1064,8 @@
           fit_mode: byId('fitMode').value,
           smart_unused_percent: Number(byId('unusedArea').value),
           smart_border: byId('smartBorder').value,
-          dither_strength: Number(byId('ditherStrength').value)
+          dither_strength: Number(byId('ditherStrength').value),
+          dither_engine: byId('ditherEngine').value
         })
       });
       if (!response.ok) throw new Error(await responseError(response, 'Anzeige konnte nicht geändert werden'));

@@ -1,5 +1,5 @@
 name: "Forma Dashboard 13.3"
-version: "0.6.22"
+version: "0.6.23"
 slug: "epaper_photo_frame_13_3"
 description: >-
   Companion for a 13.3-inch EE02 Spectra 6 frame on the same Home Assistant host.
@@ -29,6 +29,7 @@ options:
   orientation: "portrait"
   smart_unused_percent: 15
   smart_focus_engine: "legacy"
+  dither_engine: "legacy"
   dither: true
   dither_strength: 50
   night_start: "23:00"
@@ -43,6 +44,7 @@ schema:
   orientation: "list(portrait|landscape)"
   smart_unused_percent: "int(0,40)"
   smart_focus_engine: "list(legacy|onnx)"
+  dither_engine: "list(legacy|hq)"
   dither: bool
   dither_strength: "int(0,100)"
   night_start: "match(^([01]\\d|2[0-3]):[0-5]\\d$)"

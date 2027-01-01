@@ -32,6 +32,7 @@ class DisplayOptions(BaseModel):
     smart_unused_percent: int = Field(default=15, ge=0, le=40)
     smart_border: Literal["white", "auto"] | None = None
     dither_strength: int = Field(default=50, ge=0, le=100)
+    dither_engine: Literal["legacy", "hq"] | None = None
 
 
 SCHEDULE_STATE_KEY = "dashboard_frame_schedule"
@@ -148,6 +149,8 @@ async def lifespan(app: FastAPI):
         smart_unused_percent = settings.smart_unused_percent
     stored_border = catalogue.get_state("display_smart_border")
     smart_border = stored_border if stored_border in SMART_BORDER_MODES else settings.smart_border
+    saved_engine = catalogue.get_state("display_dither_engine")
+    dither_engine = saved_engine if saved_engine in {"legacy", "hq"} else settings.dither_engine
     stored_dither = catalogue.get_state("display_dither")
     dither = (
         stored_dither.lower() in {"1", "true", "yes", "on"}
@@ -173,6 +176,7 @@ async def lifespan(app: FastAPI):
         smart_border=smart_border,
         dither=dither,
         dither_strength=dither_strength,
+        dither_engine=dither_engine,
     )
     source = public_album_source(settings.album_url)
     pipeline = ImagePipeline(
@@ -183,6 +187,7 @@ async def lifespan(app: FastAPI):
         smart_unused_percent=settings.smart_unused_percent,
         smart_border=settings.smart_border,
         smart_focus_engine=settings.smart_focus_engine,
+        dither_engine=settings.dither_engine,
     )
     service = FrameService(settings, source, catalogue, pipeline)
     task = asyncio.create_task(service.background_sync())
@@ -197,7 +202,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Forma Dashboard",
-    version="0.6.22",
+    version="0.6.23",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
@@ -587,6 +592,7 @@ async def display_options(
             options.smart_unused_percent,
             options.dither_strength,
             options.smart_border,
+            options.dither_engine,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
