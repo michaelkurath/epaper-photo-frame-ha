@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.26 - 2027-01-01
+
+- Apply the selected solid Spectra 6 border ink to all padded photos, including manual crops and whole-photo mode.
+- Automatic colour samples the original visible photo edge before enhancement; regenerate old cached renders.
+- No firmware update required.
+
 ## 0.6.25 - 2027-01-01
 
 - Make tabs opaque, high-contrast and independent of system light/dark appearance.

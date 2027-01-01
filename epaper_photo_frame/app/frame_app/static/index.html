@@ -420,7 +420,7 @@
         </div>
         <p class="label" id="ditherEngineHelp">HQ nutzt gemessene Farben, sanfte Tonwertkorrektur und eine zusätzliche Verfeinerung. Für Fotos zuerst 100 % testen. Die Berechnung kann länger dauern; die Farbkalibrierung ist vorläufig.</p>
         <p class="label" id="fitModeHelp"></p>
-        <p class="label" id="smartBorderHelp">Nur beim intelligenten Ausschnitt: Füllt freie Ränder mit Weiss oder einer passenden Farbe vom Bildrand.</p>
+        <p class="label" id="smartBorderHelp">Füllt freie Ränder bei allen Ausschnittarten mit einer einfarbigen, weissen oder aus dem Foto gewählten Spectra-6-Farbe. Bei uneindeutigen Bildrändern bleibt der Rand weiss.</p>
         <div class="controls preview-actions">
           <button type="button" id="apply" disabled>Anzeige übernehmen</button>
           <button type="button" class="secondary" id="viewPhoto">Zur Fotovorschau</button>
@@ -736,7 +736,7 @@
   function updateFitHelp() {
     const fit = byId('fitMode').value;
     byId('unusedArea').disabled = fit !== 'smart';
-    byId('smartBorder').disabled = fit !== 'smart';
+    byId('smartBorder').disabled = false;
     byId('fitModeHelp').textContent = ({
       cover: 'Randlos. Richtet den Ausschnitt auf erkannte Gesichter aus, kann aber weiterhin Teile abschneiden.',
       smart: 'Schützt erkannte Gesichter und lässt dafür bei Bedarf mehr Rand stehen.',
