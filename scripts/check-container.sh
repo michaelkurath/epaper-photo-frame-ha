@@ -59,6 +59,22 @@ with urlopen("http://127.0.0.1:8000/forma-logo.png", timeout=10) as response:
 PY_CHECK_LOGO
 done
 
+for container in "${primary_container}" "${companion_container}"; do
+  docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${container}" /opt/venv/bin/python - <<'PY_ONNX_CHECK'
+from PIL import Image, ImageDraw
+from frame_app.subject_focus import detect_faces, detect_subject
+from frame_app.image_pipeline import ImagePipeline
+im = Image.new("RGB", (1200, 600), "gray")
+ImageDraw.Draw(im).ellipse((850,130,1140,450),fill="orange",outline="white",width=8)
+assert detect_faces(im) == []
+box = detect_subject(im)
+assert box and box[0] > .6 and box[2] > .9, box
+for dimensions in ((480,800), (1200,1600)):
+    crop = ImagePipeline(dimensions,fit_mode="smart",smart_focus_engine="onnx")._crop_box(im)
+    assert crop[0] > 0 and crop[2] >= 1140, crop
+PY_ONNX_CHECK
+done
+
 docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${primary_container}" \
   /opt/venv/bin/python - /data ee04 red black < "${project_root}/scripts/seed_frame_fixture.py"
 docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${companion_container}" \

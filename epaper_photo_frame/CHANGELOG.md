@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.22 - 2027-01-01
+
+- Opt-in local ONNX Smart Focus: UltraFace for people, U²-Net-p for salient
+  objects, legacy fallback. Manual crops and border/dithering remain unchanged.
+- No ESP32 update or image upload to a third-party AI service.
+
 ## 0.6.21 - 2026-12-17
 
 - Show the Forma logo in the dashboard header, without an external image request.

@@ -280,3 +280,17 @@ Apple or Google credentials are needed. Both sources use their providers'
 undocumented public web endpoints behind `PhotoSource`; either can change or
 stop working. iCloud videos are skipped and expired iCloud image URLs are
 renewed once by resynchronizing when needed.
+
+
+### Experimental local ONNX Smart Focus
+
+Choose **onnx** for `smart_focus_engine` in Home Assistant's app Configuration
+and restart that app; choose **legacy** to go back. This pilot only changes
+Smart Crop when there is no manual focus. It protects group faces first and
+otherwise preserves the salient subject, with the existing Haar/detail fallback.
+No change to the controller or album sources. New cached renders use a separate
+key; original photos and manual selections stay unchanged. The models are
+downloaded from pinned public sources with SHA-256 checks at local image build
+time; inference itself is offline. The U²-Net-p export's exact conversion
+provenance has not yet been established for commercial redistribution; see
+THIRD_PARTY_NOTICES.md. Benchmark on the target Pi before enabling by default.

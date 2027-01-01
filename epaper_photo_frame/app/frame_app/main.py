@@ -182,6 +182,7 @@ async def lifespan(app: FastAPI):
         dither_strength=settings.dither_strength,
         smart_unused_percent=settings.smart_unused_percent,
         smart_border=settings.smart_border,
+        smart_focus_engine=settings.smart_focus_engine,
     )
     service = FrameService(settings, source, catalogue, pipeline)
     task = asyncio.create_task(service.background_sync())
@@ -196,7 +197,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Forma Dashboard",
-    version="0.6.21",
+    version="0.6.22",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

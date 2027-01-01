@@ -23,6 +23,9 @@ configuration:
   smart_unused_percent:
     name: Allowed unused display area
     description: Percentage that Smart Crop may leave empty as a border.
+  smart_focus_engine:
+    name: Smart Focus engine
+    description: Legacy face crop or experimental local ONNX face and subject detection. Restart after changing.
   dither:
     name: Dithering
     description: Enable error diffusion for smoother colour transitions.

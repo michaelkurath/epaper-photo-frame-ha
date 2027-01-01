@@ -9,3 +9,6 @@ firmware/ee02_photo_frame/secrets.h
 firmware/ee04_photo_frame/secrets.h
 .pio/
 *.egg-info/
+
+# Model assets fetched by the add-on build, not redistributed in source
+epaper_photo_frame/app/frame_app/data/onnx/*.onnx
