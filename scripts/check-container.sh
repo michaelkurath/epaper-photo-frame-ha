@@ -73,6 +73,35 @@ for dimensions in ((480,800), (1200,1600)):
     crop = ImagePipeline(dimensions,fit_mode="smart",smart_focus_engine="onnx")._crop_box(im)
     assert crop[0] > 0 and crop[2] >= 1140, crop
 PY_ONNX_CHECK
+  docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${container}" /opt/venv/bin/python - <<'PY_HQ_CHECK'
+from PIL import Image
+from frame_app.hq_dither import quantize_hq
+im = Image.new("RGB", (32, 32), (180, 130, 100))
+out = quantize_hq(im, 100)
+assert out.mode == "P" and set(out.tobytes()) <= set(range(6))
+assert quantize_hq(Image.new("RGB", (16,16), "red"), 100).getextrema() == (2,2)
+PY_HQ_CHECK
+  docker exec -i "${container}" /opt/venv/bin/python - <<'PY_HQ_API'
+import json
+from urllib.request import Request, urlopen
+base = "http://127.0.0.1:8000"
+def get_status():
+    with urlopen(base + "/api/status", timeout=10) as r:
+        return json.load(r)
+initial = get_status()
+assert initial["dither_engine"] == "legacy"
+def set_engine(engine, strength):
+    payload = dict(orientation=initial["orientation"], fit_mode=initial["fit_mode"],
+                   smart_unused_percent=initial["smart_unused_percent"],
+                   dither_strength=strength, dither_engine=engine)
+    req = Request(base + "/api/display", json.dumps(payload).encode(),
+                  {"Content-Type": "application/json"}, method="POST")
+    with urlopen(req, timeout=10) as r:
+        assert json.load(r)["dither_engine"] == engine
+set_engine("hq", 100)
+assert get_status()["dither_engine"] == "hq"
+set_engine("legacy", initial["dither_strength"])
+PY_HQ_API
 done
 
 docker exec -i --env PYTHONPATH=/opt/epaper-photo-frame "${primary_container}" \

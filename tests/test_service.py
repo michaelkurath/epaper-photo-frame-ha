@@ -59,6 +59,25 @@ class ServiceTests(unittest.TestCase):
             asyncio.run(service.set_display_options("portrait", "smart", 15, 50))
             self.assertEqual(service.pipeline.smart_focus_engine, "onnx")
 
+    def test_hq_cache_separate_and_dashboard_choice_persisted(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(album_url="", api_token="0123456789abcdef", data_dir=root)
+            service = FrameService(settings, None, Catalogue(root / "catalogue.sqlite3"),
+                                   ImagePipeline(settings.dimensions))
+            before = service._paths("photo-a")[1:]
+            asyncio.run(service.set_display_options("portrait", "cover", 15, 50, dither_engine="hq"))
+            self.assertEqual(service.pipeline.dither_engine, "hq")
+            self.assertEqual(service.status()["dither_engine"], "hq")
+            self.assertEqual(service.catalogue.get_state("display_dither_engine"), "hq")
+            self.assertNotEqual(service._paths("photo-a")[1:], before)
+            asyncio.run(service.set_display_options("portrait", "cover", 15, 50))
+            self.assertEqual(service.settings.dither_engine, "hq")
+            asyncio.run(service.set_display_options("portrait", "cover", 15, 50, dither_engine="legacy"))
+            self.assertEqual(service._paths("photo-a")[1:], before)
+            with self.assertRaises(ValueError):
+                asyncio.run(service.set_display_options("portrait", "cover", 15, 50, dither_engine="bad"))
+
     def test_auto_border_has_separate_cache_and_survives_legacy_display_update(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

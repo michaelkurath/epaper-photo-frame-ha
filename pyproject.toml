@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "epaper-photo-frame-ha"
-version = "0.6.22"
+version = "0.6.23"
 authors = [
   { name = "Michael Kurath" },
 ]
@@ -16,6 +16,7 @@ dependencies = [
   "Pillow~=12.3.0",
   "uvicorn~=0.52.4",
   "qrcode==8.2",
+  "epaper-dithering==7.1.0",
 ]
 
 [tool.setuptools]
@@ -25,4 +26,4 @@ package-dir = {"" = "epaper_photo_frame/app"}
 where = ["epaper_photo_frame/app"]
 
 [tool.setuptools.package-data]
-frame_app = ["static/*.html", "static/*.png"]
+frame_app = ["static/*.html", "static/*.png", "data/*.json", "data/opendisplay-LICENSE.txt"]

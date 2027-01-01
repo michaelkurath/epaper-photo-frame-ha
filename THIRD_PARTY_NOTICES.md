@@ -90,3 +90,8 @@ compatibility identification. No affiliation or endorsement is claimed.
 The original model license texts are included in the data/onnx directory.
 The installer pins each file's SHA-256, does not vendor the weights in Git,
 and the OpenCV DNN CPU backend processes only local images.
+
+## OpenDisplay HQ dithering
+
+- [epaper-dithering 7.1.0](https://github.com/OpenDisplay/epaper-dithering), MIT, Copyright (c) 2026 OpenDisplay.org.
+- Measured palette adapted (wire order only) from [upstream Waveshare 7.3-inch example](https://github.com/OpenDisplay/epaper-dithering/blob/13e834bdd1b2ddabe21856d67dd23d093a54e4a4/examples/palettes/spectra_7_3_6color_v2.json). License copied in app data. Used as an approximate profile on both Forma panels; no claim of individual calibration.

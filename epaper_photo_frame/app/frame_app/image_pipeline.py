@@ -9,6 +9,8 @@ from typing import Callable
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, PngImagePlugin
 
+from frame_app.hq_dither import quantize_hq
+
 
 FaceBox = tuple[float, float, float, float]
 FaceDetector = Callable[[Image.Image], list[FaceBox]]
@@ -55,11 +57,15 @@ class ImagePipeline:
         face_detector: FaceDetector | None = None,
         crop_scale: float | None = None,
         smart_focus_engine: str = "legacy",
+        dither_engine: str = "legacy",
     ) -> None:
         self.dimensions = dimensions
         self.fit_mode = fit_mode
         self.dither = dither
         self.dither_strength = dither_strength
+        self.dither_engine = dither_engine
+        if dither_engine not in {"legacy", "hq"}:
+            raise ValueError("dither_engine must be legacy or hq")
         self.smart_unused_percent = smart_unused_percent
         self.smart_border = smart_border
         self.smart_target_coverage = 1.0 - smart_unused_percent / 100
@@ -387,12 +393,14 @@ class ImagePipeline:
         palette = self._palette_image()
         if not self.dither or self.dither_strength == 0:
             result = fitted.quantize(palette=palette, dither=Image.Dither.NONE)
+        elif self.dither_engine == "hq":
+            result = quantize_hq(fitted, self.dither_strength)
         else:
             if self.dither_strength < 100:
                 nearest = fitted.quantize(palette=palette, dither=Image.Dither.NONE).convert("RGB")
                 fitted = Image.blend(nearest, fitted, self.dither_strength / 100)
             result = fitted.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
-        if use_edge_colour or (has_border and self.crop_scale is not None and self.fit_mode != "contain"):
+        if use_edge_colour or (has_border and ((self.dither_engine == "hq" and self.dither and self.dither_strength > 0) or (self.crop_scale is not None and self.fit_mode != "contain"))):
             # Apply the border after quantization so photo pixels and dithering
             # stay exactly the same and the border is a single Spectra 6 ink.
             x0, y0, x1, y1 = bounds

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.23 - 2027-01-01
+
+- Optional OpenDisplay HQ dithering, selectable in the dashboard. Existing conversion remains default.
+- Six-colour measured starting palette; no firmware update required.
+
 ## 0.6.22 - 2027-01-01
 
 - Use the same opt-in local ONNX Smart Focus pilot as Forma 7.3.

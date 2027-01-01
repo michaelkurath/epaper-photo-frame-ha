@@ -32,6 +32,7 @@ class Settings:
     data_dir: Path = Path("/data")
     upload_port_hint: int = 8080
     smart_focus_engine: str = "legacy"
+    dither_engine: str = "legacy"
 
     @property
     def dimensions(self) -> tuple[int, int]:
@@ -73,6 +74,10 @@ class Settings:
         if smart_focus_engine not in {"legacy", "onnx"}:
             raise ValueError("smart_focus_engine must be legacy or onnx")
 
+        dither_engine = str(option("dither_engine", "legacy"))
+        if dither_engine not in {"legacy", "hq"}:
+            raise ValueError("dither_engine must be legacy or hq")
+
         raw_dither = option("dither", True)
         if isinstance(raw_dither, str):
             dither = raw_dither.lower() in {"1", "true", "yes", "on"}
@@ -102,4 +107,5 @@ class Settings:
             data_dir=Path(os.getenv("EPAPER_DATA_DIR", "/data")),
             upload_port_hint=upload_port_hint,
             smart_focus_engine=smart_focus_engine,
+            dither_engine=dither_engine,
         )
