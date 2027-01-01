@@ -1,6 +1,6 @@
 # Use the same tested app code without duplicating its Python, web UI or rootfs.
 # Bump the full commit and app version deliberately when upgrading the companion.
-ARG FRAME_APP_COMMIT=0f172b917f498e95e6a530e0b50c80da36fd1721
+ARG FRAME_APP_COMMIT=1e29df5056e4d9fdf8cf5ab6452042c3dee5a8b3
 FROM ghcr.io/home-assistant/base:3.24 AS upstream
 
 ARG FRAME_APP_COMMIT
