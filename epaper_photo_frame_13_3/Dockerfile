@@ -1,6 +1,6 @@
 # Use the same tested app code without duplicating its Python, web UI or rootfs.
 # Bump the full commit and app version deliberately when upgrading the companion.
-ARG FRAME_APP_COMMIT=b6cc76d659b386b316b4516ea5836ff2cd85a077
+ARG FRAME_APP_COMMIT=652f7a5546466d24119b80a21aaf257913860d7d
 FROM ghcr.io/home-assistant/base:3.24 AS upstream
 
 ARG FRAME_APP_COMMIT
@@ -14,7 +14,7 @@ RUN apk add --no-cache git \
 FROM ghcr.io/home-assistant/base:3.24
 
 ARG FRAME_APP_COMMIT
-ARG BUILD_VERSION=0.6.21
+ARG BUILD_VERSION=0.6.22
 ARG BUILD_ARCH
 ENV EPAPER_DISPLAY_MODEL=spectra_13_3_ee02
 ENV EPAPER_UPLOAD_PORT_HINT=8081
@@ -27,6 +27,7 @@ RUN apk add --no-cache nginx python3 py3-pip py3-opencv \
     && rm /tmp/requirements.txt
 
 COPY --from=upstream /upstream/epaper_photo_frame/app /opt/epaper-photo-frame
+RUN /opt/venv/bin/python /opt/epaper-photo-frame/frame_app/data/fetch_onnx_models.py
 COPY --from=upstream /upstream/epaper_photo_frame/rootfs /
 
 RUN chmod a+x \

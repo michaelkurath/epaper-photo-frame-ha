@@ -53,3 +53,9 @@ When the pin targets an earlier commit in the same PR, use a normal merge
 that preserves the pinned commit in the default branch's history, not a squash.
 CI starts both variants and checks separate device ports, tokens, queues, output
 sizes, local photo storage and family upload permissions. That is not a physical display or Pi test.
+
+### Experimental Smart Focus
+
+Set `smart_focus_engine` to `onnx` in this app configuration and restart
+only this app. The default `legacy` is unchanged. See the primary app documentation
+for model behavior, the fallback and pilot licensing notes.

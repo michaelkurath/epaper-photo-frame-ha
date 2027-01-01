@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.22 - 2027-01-01
+
+- Use the same opt-in local ONNX Smart Focus pilot as Forma 7.3.
+
 ## 0.6.21 - 2026-12-17
 
 - Use the same Forma dashboard header and logo as the primary add-on.
