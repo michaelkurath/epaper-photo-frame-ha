@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.24 - 2027-01-01
+
+- Load the visible photo first; defer hidden gallery, queue images, settings and diagnostics.
+- Mobile gallery uses 24 photos per page. Poll only while the relevant tab is visible.
+
 ## 0.6.23 - 2027-01-01
 
 - Optional OpenDisplay HQ dithering, selectable in the dashboard. Existing conversion remains default.

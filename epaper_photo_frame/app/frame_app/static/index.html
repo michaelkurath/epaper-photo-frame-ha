@@ -484,7 +484,13 @@
   const byId = id => document.getElementById(id);
   const api = path => new URL(path, window.location.href).toString();
   const tabs = Array.from(document.querySelectorAll('.tabs [role="tab"]'));
-  function selectTab(selected) {
+  const activeTab = () => tabs.find(tab => tab.getAttribute('aria-selected') === 'true')?.id;
+  const tabVisible = (...ids) => !document.hidden && ids.includes(activeTab());
+  let statusLoaded = false, lastHasPhoto = false;
+  let previewDirty = true, libraryDirty = true, queueImagesDirty = true;
+  let galleryOrderDirty = false, queueOrderDirty = true, scheduleLoaded = false;
+  let previewLoading = null, libraryOrderLoading = null;
+  function selectTab(selected, {load = true} = {}) {
     if (selected.id !== 'tab-tests' && simulator.running) stopSimulator();
     if (selected.id !== 'tab-frame' && cropEdit) closeCropEditor();
     for (const tab of tabs) {
@@ -495,7 +501,7 @@
     }
     selected.focus({preventScroll:true});
     selected.scrollIntoView({block:'nearest', inline:'nearest'});
-    if (selected.id === 'tab-local') reloadLocal().catch(reportLocalError);
+    if (load) loadActiveTab().catch(error => setPanelMessage('message', error.message, true));
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab));
@@ -543,7 +549,7 @@
     return ({awake: 'Aufgewacht', displayed: 'Bild angezeigt', error: 'Fehler'})[device.status] || 'Unbekannt';
   }
   async function refreshFrameStatus() {
-    if (readingFrameStatus || document.hidden) return;
+    if (readingFrameStatus || !tabVisible('tab-tests')) return;
     readingFrameStatus = true;
     const message = byId('frameStatusMessage');
     try {
@@ -646,15 +652,60 @@
       updateFitHelp();
     }
     previewFitMode = data.fit_mode;
-    setPanelMessage('message', data.photo_count ? 'Bereit' : 'Noch keine Fotos verfügbar.');
+    statusLoaded = true;
+    lastHasPhoto = data.photo_count > 0;
+    setPanelMessage('message', lastHasPhoto ? 'Bereit' : 'Noch keine Fotos verfügbar.');
     if (!albumBusy) setPanelMessage('albumMessage', 'Bereit');
-    await Promise.all([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true), loadPhotoLibrary(), loadLibraryOrder()]);
+    await invalidatePhotoViews();
+  }
+  async function invalidatePhotoViews() {
+    previewDirty = libraryDirty = queueImagesDirty = true;
+    ++libraryGeneration;
+    // Supersede an earlier preview request, even if the tab has since changed.
+    if (previewLoading) { ++previewRequest; previewLoading = null; }
+    await loadActivePhotoView();
+  }
+  async function loadActivePhotoView() {
+    if (document.hidden) return;
+    switch (activeTab()) {
+      case 'tab-frame':
+        if (!statusLoaded) return;
+        if (previewDirty && !previewLoading) {
+          previewDirty = false;
+          const request = refreshPreview(lastHasPhoto);
+          previewLoading = request;
+          request.finally(() => { if (previewLoading === request) previewLoading = null; });
+        }
+        await Promise.all([previewLoading, refreshPhotoQueue()]);
+        break;
+      case 'tab-photos':
+        // Read the saved order first so the gallery never offers duplicate queue entries.
+        await loadLibraryOrder();
+        if (tabVisible('tab-photos') && libraryDirty) {
+          libraryDirty = false;
+          await loadPhotoLibrary();
+        } else if (tabVisible('tab-photos') && galleryOrderDirty) drawLibrary();
+        break;
+      case 'tab-queue':
+        if (queueOrderDirty) drawLibraryOrder();
+        await Promise.all([refreshPhotoQueue(queueImagesDirty), loadLibraryOrder()]);
+        break;
+    }
+  }
+  async function loadActiveTab() {
+    if (document.hidden) return;
+    switch (activeTab()) {
+      case 'tab-local': await reloadLocal().catch(reportLocalError); break;
+      case 'tab-settings': if (!scheduleLoaded) await scheduleRequest('GET'); break;
+      case 'tab-tests': await refreshFrameStatus(); break;
+      default: await loadActivePhotoView();
+    }
   }
   let previewPhotoId = null, previewRequest = 0, previewObjectURL = null, previewNavigating = false;
   const MAX_CROP_PERCENT = 10000; // Matches the server's MAX_CROP_SCALE.
   let previewMapping = null, previewFocus = null, previewScale = null, previewFitMode = null, editingFocus = false;
   let cropEdit = null, cropURL = null, cropDrag = null;
-  let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0;
+  let pendingPhotoId = null, queueLoaded = false, queueBusy = false, queueRequest = 0, queueReading = false;
   function updateFitHelp() {
     const fit = byId('fitMode').value;
     byId('unusedArea').disabled = fit !== 'smart';
@@ -908,6 +959,7 @@
       previewObjectURL = null;
       return;
     }
+    setPanelMessage('message', 'Foto wird geladen …');
     try {
       const response = await fetch(api('api/preview.png'), {cache: 'no-store'});
       if (!response.ok) throw new Error('Vorschau nicht verfügbar');
@@ -923,16 +975,19 @@
       previewFocus = previewHeader(response, 'X-Frame-Focus', 2);
       const scale = Number(response.headers.get('X-Frame-Crop-Scale'));
       previewScale = Number.isFinite(scale) && scale >= .2 && scale * 100 <= MAX_CROP_PERCENT ? scale : null;
+      setPanelMessage('message', 'Bereit');
       showPhotoQueue();
       showFocus();
     } catch (_) {
       if (generation !== previewRequest) return;
+      previewDirty = true;
       byId('message').textContent = 'Vorschau nicht verfügbar';
       byId('message').classList.add('error');
     }
   }
   async function refreshPhotoQueue(refreshImage = false) {
-    if (queueBusy || document.hidden) return;
+    if (queueBusy || queueReading || document.hidden) return;
+    queueReading = true;
     const generation = ++queueRequest;
     try {
       const response = await fetch(api('api/slideshow'), {cache: 'no-store'});
@@ -940,12 +995,21 @@
       const data = await response.json();
       if (generation !== queueRequest) return;
       pendingPhotoId = data.next_mode === 'manual' ? data.next_photo_id : null;
-      showSlideshowPhoto('current', data.current_photo_id, refreshImage);
-      showSlideshowPhoto('next', data.next_photo_id, refreshImage);
+      if (tabVisible('tab-queue')) {
+        const repaint = refreshImage || queueImagesDirty;
+        showSlideshowPhoto('current', data.current_photo_id, repaint);
+        showSlideshowPhoto('next', data.next_photo_id, repaint);
+        queueImagesDirty = false;
+      }
       queueLoaded = true;
       showPhotoQueue();
     } catch (_) {
       if (generation === queueRequest) showPhotoQueueError();
+    } finally {
+      queueReading = false;
+      // A mutation may have superseded a read; fetch its new plan once.
+      if (generation !== queueRequest && !queueBusy && tabVisible('tab-frame', 'tab-queue'))
+        refreshPhotoQueue();
     }
   }
   async function updatePhotoQueue(method, photoId) {
@@ -970,7 +1034,10 @@
       queueBusy = false;
       showPhotoQueue();
       if (failed) showPhotoQueueError();
-      else await Promise.all([refreshPhotoQueue(), loadLibraryOrder()]);
+      else {
+        queueImagesDirty = true;
+        await Promise.all([refreshPhotoQueue(), loadLibraryOrder()]);
+      }
     }
     return !failed;
   }
@@ -983,8 +1050,15 @@
     }
   });
   byId('cancelQueuedPhoto').addEventListener('click', () => updatePhotoQueue('DELETE'));
-  setInterval(refreshPhotoQueue, 30000);
-  document.addEventListener('visibilitychange', () => refreshPhotoQueue());
+  // iOS suspends and resumes the web view. Only the visible tab polls.
+  setInterval(() => {
+    if (tabVisible('tab-frame', 'tab-queue')) refreshPhotoQueue();
+    if (tabVisible('tab-photos', 'tab-queue')) loadLibraryOrder();
+    if (tabVisible('tab-tests')) refreshFrameStatus();
+  }, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (tabVisible('tab-frame', 'tab-photos', 'tab-queue', 'tab-tests')) loadActiveTab().catch(() => {});
+  });
   async function updateAlbums(route, method, working, success, {input = null, clearInput = input, message = 'albumMessage'} = {}) {
     if (albumBusy || !albumLoaded) return;
     albumBusy = true;
@@ -1009,7 +1083,8 @@
       const partial = route === 'api/sync' && data.albums.some(album => album.error);
       setPanelMessage(message, partial ?
         'Teilweise synchronisiert. Bei einem Album bleiben die gespeicherten Fotos erhalten.' : success, partial);
-      await Promise.allSettled([refreshPreview(data.photo_count > 0), refreshPhotoQueue(true), loadPhotoLibrary(), loadLibraryOrder()]);
+      lastHasPhoto = data.photo_count > 0;
+      await invalidatePhotoViews();
     } catch (error) {
       setPanelMessage(message, error.message, true);
     } finally {
@@ -1119,6 +1194,7 @@
         throw new Error(detail);
       }
       showSchedule(await response.json());
+      scheduleLoaded = true;
       loaded = true;
       setScheduleMessage(method === 'GET' ? '' : 'Gespeichert. Der Rahmen liest den Zeitplan beim nächsten Aufwachen.');
     } catch (error) {
@@ -1326,10 +1402,11 @@
   function libraryImage(id) {
     const img = document.createElement('img');
     img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-    img.draggable = false; img.src = libraryThumb(id);
+    img.draggable = false; img.width = 320; img.height = 240; img.src = libraryThumb(id);
     return img;
   }
   function drawLibrary() {
+    galleryOrderDirty = false;
     byId('allLibraryPhotos').setAttribute('aria-pressed', String(!libraryFavorites));
     byId('favoriteLibraryPhotos').setAttribute('aria-pressed', String(libraryFavorites));
     byId('librarySummary').textContent = libraryTotal
@@ -1375,11 +1452,11 @@
         previewNavigating = true;
         try {
           await libraryJSON('api/frame/select', {photo_id:id}, 'POST');
-          await refresh();
           if (byId('tab-photos').getAttribute('aria-selected') === 'true') {
-            selectTab(byId('tab-frame'));
+            selectTab(byId('tab-frame'), {load:false});
             byId('previewTitle').focus();
           }
+          await refresh();
         } catch (_) { setPanelMessage('libraryStatus', 'Vorschau konnte nicht geöffnet werden.', true); }
         finally { previewNavigating = false; showPhotoQueue(); showFocus(); }
       });
@@ -1397,6 +1474,7 @@
   }
   function drawLibraryOrder() {
     if (libraryDrag) return;
+    queueOrderDirty = false;
     const frag = document.createDocumentFragment();
     libraryOrder.forEach((id, index) => {
       const row = document.createElement('li'); row.dataset.libraryPhoto = id;
@@ -1436,28 +1514,42 @@
     byId('libraryQueueEmpty').hidden = libraryOrder.length > 0;
   }
   async function loadPhotoLibrary(append = false) {
+    if (!tabVisible('tab-photos')) { libraryDirty = true; return; }
     const token = ++libraryGeneration;
     const offset = append ? libraryOffset : 0;
     byId('libraryMore').disabled = true;
     try {
-      const data = await libraryJSON(`api/photos?offset=${offset}&limit=60&favorites_only=${libraryFavorites}`);
+      const limit = window.matchMedia('(max-width: 680px)').matches ? 24 : 60;
+      const data = await libraryJSON(`api/photos?offset=${offset}&limit=${limit}&favorites_only=${libraryFavorites}`);
       if (token !== libraryGeneration) return;
+      if (!tabVisible('tab-photos')) { libraryDirty = true; return; }
       libraryRows = append ? [...libraryRows, ...data.items] : data.items;
       libraryOffset = offset + data.items.length;
       libraryTotal = data.total;
+      libraryDirty = false;
       drawLibrary();
       if (byId('libraryStatus').textContent === 'Wird geladen …') setPanelMessage('libraryStatus', '');
     } catch (_) {
-      if (token === libraryGeneration) setPanelMessage('libraryStatus', 'Fotobibliothek konnte nicht geladen werden.', true);
+      if (token === libraryGeneration) {
+        libraryDirty = true;
+        setPanelMessage('libraryStatus', 'Fotobibliothek konnte nicht geladen werden.', true);
+      }
     } finally { if (token === libraryGeneration) byId('libraryMore').disabled = false; }
   }
   async function loadLibraryOrder() {
-    if (libraryBusy || libraryDrag || document.hidden) return;
-    try {
-      const {photo_ids} = await libraryJSON('api/photo-queue/order');
-      if (libraryBusy || libraryDrag || JSON.stringify(photo_ids) === JSON.stringify(libraryOrder)) return;
-      libraryOrder = photo_ids; drawLibraryOrder(); drawLibrary();
-    } catch (_) { setPanelMessage('libraryStatus', 'Warteschlange konnte nicht geladen werden.', true); }
+    if (libraryBusy || libraryDrag || !tabVisible('tab-photos', 'tab-queue')) return;
+    if (libraryOrderLoading) return libraryOrderLoading;
+    libraryOrderLoading = (async () => {
+      try {
+        const {photo_ids} = await libraryJSON('api/photo-queue/order');
+        if (libraryBusy || libraryDrag || JSON.stringify(photo_ids) === JSON.stringify(libraryOrder)) return;
+        libraryOrder = photo_ids;
+        galleryOrderDirty = queueOrderDirty = true;
+        if (tabVisible('tab-queue')) drawLibraryOrder();
+        if (tabVisible('tab-photos')) drawLibrary();
+      } catch (_) { setPanelMessage('libraryStatus', 'Warteschlange konnte nicht geladen werden.', true); }
+    })();
+    try { await libraryOrderLoading; } finally { libraryOrderLoading = null; }
   }
   async function saveLibraryOrder(photoIds, focusId) {
     if (libraryBusy || queueBusy) return;
@@ -1465,7 +1557,9 @@
     try {
       const {photo_ids} = await libraryJSON('api/photo-queue/order', {photo_ids:photoIds,expected_photo_ids:libraryOrder});
       libraryOrder = photo_ids;
-      drawLibraryOrder(); drawLibrary();
+      galleryOrderDirty = queueOrderDirty = true;
+      if (tabVisible('tab-queue')) drawLibraryOrder();
+      if (tabVisible('tab-photos')) drawLibrary();
       if (focusId) [...byId('libraryQueueList').children].find(row => row.dataset.libraryPhoto === focusId)?.querySelector('.library-drag')?.focus();
       await refreshPhotoQueue();
       setPanelMessage('libraryStatus', 'Warteschlange gespeichert.');
@@ -1488,17 +1582,6 @@
   byId('favoriteLibraryPhotos').addEventListener('click', () => switchLibrary(true));
   byId('libraryMore').addEventListener('click', () => loadPhotoLibrary(true));
   byId('reloadLibrary').addEventListener('click', () => { loadPhotoLibrary(); loadLibraryOrder(); });
-  setInterval(loadLibraryOrder, 30000);
-  document.addEventListener('visibilitychange', loadLibraryOrder);
-  loadPhotoLibrary(); loadLibraryOrder();
-  scheduleRequest('GET');
-  refreshFrameStatus();
-  setInterval(refreshFrameStatus, 30000);
-  document.addEventListener('visibilitychange', refreshFrameStatus);
-  refresh().catch(error => {
-    for (const message of ['message', 'albumMessage', 'displayMessage'])
-      setPanelMessage(message, error.message, true);
-  });
 
   let localState = null, localPage = 0, localBusy = false, localRead = 0;
   const localPageSize = 24;
@@ -1542,7 +1625,7 @@
       const preview = document.createElement('button'); preview.textContent = 'Vorschau'; preview.type = 'button';
       preview.addEventListener('click', () => localAction('localStatus', async () => {
         await libraryJSON('api/frame/select', {photo_id:item.id}, 'POST');
-        selectTab(byId('tab-frame'));
+        selectTab(byId('tab-frame'), {load:false});
         await refresh();
       }));
       const remove = document.createElement('button'); remove.textContent = 'Löschen'; remove.type = 'button';
@@ -1642,6 +1725,13 @@
   });
   byId('localEarlier').addEventListener('click', () => { localPage--; renderLocalPhotos(); });
   byId('localLater').addEventListener('click', () => { localPage++; renderLocalPhotos(); });
+
+  // Critical startup path: status, the visible preview, and lightweight queue
+  // metadata only. No gallery, scheduled images, diagnostics or settings fetch.
+  refresh().catch(error => {
+    for (const message of ['message', 'albumMessage', 'displayMessage'])
+      setPanelMessage(message, error.message, true);
+  });
 
 </script>
 </body>

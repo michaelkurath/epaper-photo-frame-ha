@@ -202,7 +202,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Forma Dashboard",
-    version="0.6.23",
+    version="0.6.24",
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,
