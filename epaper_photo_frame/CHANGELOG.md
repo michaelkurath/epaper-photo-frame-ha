@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.25 - 2027-01-01
+
+- Make tabs opaque, high-contrast and independent of system light/dark appearance.
+- Paint navigation and selected panel before loading tab data; avoid touch focus/scroll side effects.
+- Mobile WebKit tests verify the actual rendered label pixels before any interaction.
+
 ## 0.6.24 - 2027-01-01
 
 - Load the visible photo first; defer hidden gallery, queue images, settings and diagnostics.

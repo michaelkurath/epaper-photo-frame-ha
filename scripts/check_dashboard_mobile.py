@@ -125,6 +125,38 @@ class Fixture:
         return dict(self.requests)
 
 
+
+def check_first_paint(browser, device, html):
+    """Inspect real rendered text pixels before any tap and with JS disabled."""
+    for scheme in ("light", "dark"):
+        page = browser.new_page(**device, color_scheme=scheme, java_script_enabled=False)
+        page.set_content(html, wait_until="domcontentloaded")
+        tabs = page.locator(".tabs [role=tab]")
+        assert tabs.count() == 7
+        nav = page.locator(".tabs")
+        nav_box = nav.bounding_box()
+        screenshot = Image.open(BytesIO(nav.screenshot(scale="css"))).convert("RGB")
+        width = page.viewport_size["width"]
+        for idx in range(7):
+            tab = tabs.nth(idx)
+            box = tab.bounding_box()
+            assert box and box["width"] >= 90 and box["height"] >= 44, (scheme, box)
+            assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1, box
+            fg = (23, 32, 41) if idx == 0 else (246, 244, 238)
+            bg = (255, 204, 51) if idx == 0 else (49, 68, 83)
+            x = round(box["x"] - nav_box["x"])
+            y = round(box["y"] - nav_box["y"])
+            crop = screenshot.crop((x + 3, y + 3, x + round(box["width"]) - 3, y + round(box["height"]) - 3))
+            def count_near(rgb):
+                pixels = getattr(crop, "get_flattened_data", crop.getdata)()
+                return sum(1 for px in pixels if max(abs(a-b) for a,b in zip(px,rgb)) <= 24)
+            # Ensure both opaque background and actual glyph pixels are painted,
+            # not just that computed styles say they should be visible.
+            assert count_near(bg) > 100 and count_near(fg) > 8, (scheme, idx, box)
+        print(f"First paint: 7 visible labels, {width}px, system {scheme}, JavaScript disabled")
+        page.close()
+
+
 def run(browser, device, html, verify):
     page = browser.new_page(**device)
     fixture = Fixture(page, html)
@@ -142,6 +174,16 @@ def run(browser, device, html, verify):
     assert startup == {"/api/status":1, "/api/preview.png":1, "/api/slideshow":1}, startup
     assert page.locator("#preview").is_visible()
     assert page.locator("#editCrop").is_enabled()
+    # Rapid taps must update the selection immediately and must not launch
+    # off-screen tab requests before the next paint.
+    page.evaluate("""() => {
+      document.getElementById('tab-settings').click();
+      document.getElementById('tab-tests').click();
+      document.getElementById('tab-frame').click();
+    }""")
+    page.wait_for_timeout(150)
+    assert page.locator("#panel-frame").is_visible()
+    assert fixture.requests["/api/schedule"] == 0 and fixture.requests["/api/frame-status"] == 0
     # Photos opens only when requested, with a smaller mobile page.
     page.locator("#tab-photos").click()
     page.wait_for_function("document.querySelectorAll('#libraryGrid article').length === 24")
@@ -207,6 +249,11 @@ if __name__ == "__main__":
         browser = p.webkit.launch()
         if args.baseline:
             run(browser, p.devices["iPhone 13"], args.baseline.read_text(), False)
-        run(browser, p.devices["iPhone 13"], (STATIC/"index.html").read_text(), True)
+        html = (STATIC/"index.html").read_text()
+        check_first_paint(browser, p.devices["iPhone 13"], html)
+        small = dict(p.devices["iPhone 13"])
+        small["viewport"] = {"width": 320, "height": 568}
+        check_first_paint(browser, small, html)
+        run(browser, p.devices["iPhone 13"], html, True)
         browser.close()
         print("Mobile WebKit dashboard checks passed.")

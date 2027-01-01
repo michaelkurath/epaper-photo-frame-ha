@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Forma Dashboard</title>
   <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    :root { color-scheme: dark; background: #101820; font-family: system-ui, sans-serif; }
     body { margin: 0; background: #101820; color: #f6f4ee; }
     main { max-width: 900px; margin: auto; padding: 24px; }
     h1 { font-size: 1.65rem; margin: 0 0 3px; }
@@ -19,13 +20,22 @@
     .card { background: #1c2933; border-radius: 12px; padding: 16px; box-shadow: 0 4px 18px #0004; }
     .label { color: #a8bac6; font-size: .8rem; }
     .value { font-size: 1.25rem; margin-top: 4px; overflow-wrap: anywhere; }
-    .tabs { display: flex; gap: 4px; padding: 6px; margin-bottom: 18px;
-      overflow-x: auto; scrollbar-width: thin; scrollbar-color: #526675 #1c2933;
-      background: #1c2933; border-radius: 12px; }
-    .tabs button { flex: 1 0 auto; white-space: nowrap; }
-    .tabs button { min-height: 44px; min-width: 0; padding: 8px 12px; color: #f6f4ee; background: transparent; font-size: .9rem; }
-    .tabs button:hover { background: #314453; }
-    .tabs button[aria-selected="true"] { background: #ffcc33; color: #172029; }
+    /* An opaque, CSS-only tab grid paints before any API requests. Avoid
+       native button appearance, transparent backgrounds and nested horizontal
+       scrolling in iOS/WKWebView. Keep each label visible in either iOS theme. */
+    .tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+      gap: 6px; padding: 6px; margin-bottom: 18px;
+      background-color: #1c2933; border-radius: 12px; }
+    .tabs button { -webkit-appearance: none; appearance: none; color-scheme: dark;
+      display: grid; place-items: center; box-sizing: border-box; min-height: 46px;
+      min-width: 0; width: 100%; padding: 8px 6px; margin: 0; border: 1px solid #526675;
+      border-radius: 8px; color: #f6f4ee; -webkit-text-fill-color: currentColor;
+      background-color: #314453; opacity: 1; font: 650 .9rem/1.2 system-ui, sans-serif;
+      text-align: center; white-space: normal; overflow-wrap: anywhere; }
+    @media (hover: hover) {
+      .tabs button:not([aria-selected="true"]):hover { background-color: #40596b; }
+    }
+    .tabs button[aria-selected="true"] { background-color: #ffcc33; color: #172029; border-color: #ffcc33; }
     .tabs button:focus-visible, .tab-panel:focus-visible { outline: 2px solid #f6f4ee; outline-offset: 2px; }
     .tab-panel[hidden] { display: none; }
     .panel-stack { display: grid; gap: 16px; }
@@ -39,8 +49,8 @@
     .album-form p { margin: 0; }
     @media (max-width: 510px) {
       main { padding: 14px; }
-      .tabs { margin-bottom: 14px; flex-wrap: wrap; overflow-x: visible; }
-      .tabs button { font-size: .85rem; padding-inline: 8px; }
+      .tabs { margin-bottom: 14px; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
+      .tabs button { font-size: .85rem; }
     }
     .slideshow h2 { margin: 0 0 12px; font-size: 1.2rem; }
     .slideshow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -490,7 +500,9 @@
   let previewDirty = true, libraryDirty = true, queueImagesDirty = true;
   let galleryOrderDirty = false, queueOrderDirty = true, scheduleLoaded = false;
   let previewLoading = null, libraryOrderLoading = null;
-  function selectTab(selected, {load = true} = {}) {
+  let tabPaintGeneration = 0;
+  function selectTab(selected, {load = true, focus = false} = {}) {
+    const generation = ++tabPaintGeneration;
     if (selected.id !== 'tab-tests' && simulator.running) stopSimulator();
     if (selected.id !== 'tab-frame' && cropEdit) closeCropEditor();
     for (const tab of tabs) {
@@ -499,9 +511,24 @@
       tab.tabIndex = active ? 0 : -1;
       byId(tab.getAttribute('aria-controls')).hidden = !active;
     }
-    selected.focus({preventScroll:true});
-    selected.scrollIntoView({block:'nearest', inline:'nearest'});
-    if (load) loadActiveTab().catch(error => setPanelMessage('message', error.message, true));
+    if (selected.id === 'tab-frame' && (previewDirty || !load)) {
+      // Keep stale preview controls disabled until the new image is decoded.
+      previewPhotoId = null;
+      previewMapping = null;
+      previewFocus = null;
+      previewScale = null;
+      showPhotoQueue();
+      showFocus();
+      if (lastHasPhoto) setPanelMessage('message', 'Foto wird geladen …');
+    }
+    // The grid fits the viewport, so never force scroll or focus on touch.
+    // Paint the selected tab and its loading placeholder before doing DOM-heavy
+    // work or starting network requests. Skip obsolete rapid taps.
+    if (focus) selected.focus({preventScroll:true});
+    if (load) requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (generation !== tabPaintGeneration || activeTab() !== selected.id) return;
+      loadActiveTab().catch(error => setPanelMessage('message', error.message, true));
+    }));
   }
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab));
@@ -514,10 +541,10 @@
       })[event.key];
       if (!Number.isInteger(target) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
-      selectTab(tabs[target]);
+      selectTab(tabs[target], {focus:true});
     });
   });
-  byId('viewPhoto').addEventListener('click', () => selectTab(byId('tab-frame')));
+  byId('viewPhoto').addEventListener('click', () => selectTab(byId('tab-frame'), {focus:true}));
   function setPanelMessage(id, text, failed = false) {
     const status = byId(id);
     status.textContent = text;
@@ -725,7 +752,7 @@
     } catch (_) { return null; }
   }
   function showFocus() {
-    const canFocus = Boolean(previewPhotoId && previewMapping && previewFitMode !== 'contain');
+    const canFocus = Boolean(!previewDirty && previewPhotoId && previewMapping && previewFitMode !== 'contain');
     const edit = byId('editCrop');
     edit.disabled = !canFocus || editingFocus || previewNavigating || Boolean(cropEdit);
     edit.textContent = previewFocus ? 'Ausschnitt bearbeiten' : 'Ausschnitt wählen';
@@ -927,7 +954,7 @@
     img.src = api(`api/slideshow/${slot}.png?photo_id=${encodeURIComponent(photoId)}&v=${queueRequest}`);
   }
   function showPhotoQueue() {
-    byId('queuePhoto').disabled = !queueLoaded || queueBusy || previewNavigating || !previewPhotoId || previewPhotoId === pendingPhotoId;
+    byId('queuePhoto').disabled = previewDirty || !queueLoaded || queueBusy || previewNavigating || !previewPhotoId || previewPhotoId === pendingPhotoId;
     const previewQueued = Boolean(previewPhotoId && previewPhotoId === pendingPhotoId);
     byId('previewQueueMessage').hidden = !previewQueued;
     if (previewQueued) setPanelMessage('previewQueueMessage', 'Dieses Foto ist als Nächstes vorgemerkt.');
