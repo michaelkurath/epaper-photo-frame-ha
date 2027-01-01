@@ -178,7 +178,7 @@ class FrameService:
         focus_key = "auto" if focus is None else f"{focus[0]:.6f},{focus[1]:.6f}"
         if focus is not None and focus[2] is not None:
             focus_key += f",{focus[2]:.6f},white-padding-v1"
-        border_key = ":border-auto-v1" if self.settings.fit_mode == "smart" and self.settings.smart_border == "auto" else ""
+        border_key = ":border-auto-v2" if self.settings.smart_border == "auto" else ""
         onnx_key = ":onnx-pilot-v1" if focus is None and self.settings.fit_mode == "smart" and self.settings.smart_focus_engine == "onnx" else ""
         hq_key = f":{HQ_RENDER_VERSION}" if self.settings.dither_engine == "hq" and self.settings.dither and self.settings.dither_strength > 0 else ""
         render_key = self._cache_key(

@@ -117,7 +117,7 @@ class ImagePipelineTests(unittest.TestCase):
                 self.assertEqual(set(image_pixels(coloured.crop((0, 0, x0, 480)))), {4})
                 self.assertEqual(set(image_pixels(coloured.crop((x1, 0, 800, 480)))), {4})
 
-    def test_edge_ink_falls_back_on_conflicting_edges_and_does_not_apply_in_contain(self):
+    def test_edge_ink_falls_back_on_conflicting_edges_in_smart_and_contain(self):
         original = Image.new("RGB", (300, 600), (220, 30, 30))
         original.paste((25, 80, 190), (150, 0, 300, 600))
         source = BytesIO()
@@ -128,6 +128,59 @@ class ImagePipelineTests(unittest.TestCase):
                                       face_detector=lambda _: [], dither=False).quantize(source.getvalue())
                 self.assertEqual(image.getpixel((0, 0)), 0)
                 self.assertEqual(image.getpixel((799, 0)), 0)
+
+    def test_border_selected_for_contain_and_manual_cover_at_all_strengths(self):
+        original = Image.new("RGB", (30, 60), (128, 194, 232))
+        source = BytesIO()
+        original.save(source, "PNG")
+        for fit, manual in (("smart", {}), ("contain", {}),
+                            ("cover", {"focus_point": (.5, .5), "crop_scale": 3})):
+            for strength in (0, 50, 100):
+                with self.subTest(fit=fit, strength=strength):
+                    options = dict(dimensions=(80, 48), fit_mode=fit,
+                                   dither_strength=strength, face_detector=lambda _: [], **manual)
+                    white = ImagePipeline(smart_border="white", **options).quantize(source.getvalue())
+                    auto = ImagePipeline(smart_border="auto", **options).quantize(source.getvalue())
+                    self.assertEqual(white.info, auto.info)
+                    x0, y0, x1, y1 = (round(v * d) for v, d in zip(
+                        json.loads(white.info["frame_preview_mapping"])[4:], (80, 48, 80, 48)))
+                    self.assertGreater(x0, 0)
+                    self.assertLess(x1, 80)
+                    for image, ink in ((white, 0), (auto, 4)):
+                        for box in ((0, 0, 80, y0), (0, y1, 80, 48),
+                                    (0, y0, x0, y1), (x1, y0, 80, y1)):
+                            if box[2] > box[0] and box[3] > box[1]:
+                                self.assertEqual(set(image_pixels(image.crop(box))), {ink})
+                    self.assertEqual(white.crop((x0, y0, x1, y1)).tobytes(),
+                                     auto.crop((x0, y0, x1, y1)).tobytes())
+
+    def test_white_and_auto_overwrite_converter_artifacts_in_all_padding(self):
+        original = Image.new("RGB", (30, 60), (128, 194, 232))
+        source = BytesIO()
+        original.save(source, "PNG")
+        # Deliberately simulate a converter that paints every pixel yellow,
+        # including nominally white padding. Only photo pixels may remain.
+        def contaminated(image, strength):
+            result = Image.new("P", image.size, 3)
+            result.putpalette(ImagePipeline._palette_image().getpalette())
+            return result
+        for mode, ink in (("white", 0), ("auto", 4)):
+            with patch("frame_app.image_pipeline.quantize_hq", contaminated):
+                result = ImagePipeline((80, 48), fit_mode="contain", smart_border=mode,
+                                       dither_engine="hq").quantize(source.getvalue())
+            self.assertEqual(set(image_pixels(result.crop((0, 0, 28, 48)))), {ink})
+            self.assertEqual(set(image_pixels(result.crop((52, 0, 80, 48)))), {ink})
+            self.assertEqual(result.getpixel((40, 24)), 3)
+
+    def test_auto_border_samples_unenhanced_source_not_contrast_shifted_photo(self):
+        original = Image.new("RGB", (30, 60), (128, 194, 232))
+        source = BytesIO()
+        original.save(source, "PNG")
+        with patch.object(ImagePipeline, "_enhance", side_effect=lambda image: Image.new("RGB", image.size, (220, 30, 30))):
+            result = ImagePipeline((80, 48), fit_mode="contain", smart_border="auto",
+                                   dither=False).quantize(source.getvalue())
+        self.assertEqual(result.getpixel((0, 24)), 4)
+        self.assertEqual(result.getpixel((40, 24)), 2)
 
     def test_auto_border_leaves_borderless_smart_render_identical(self):
         original = Image.new("RGB", (800, 480), "blue")

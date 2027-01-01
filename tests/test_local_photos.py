@@ -67,6 +67,28 @@ class LocalPhotoTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(raw.exists())
         self.assertIsNotNone(self.db.get_photo("cloud", active_only=True))
 
+    async def test_border_colour_updates_cached_preview_and_actual_device_raw(self):
+        photo = BytesIO()
+        Image.new("RGB", (300, 600), (128, 194, 232)).save(photo, "JPEG")
+        pid = (await local_photo_upload(request(photo.getvalue()), self.service))["id"]
+        await self.service.set_display_options("landscape", "contain", 15, 50, "white")
+        await self.service.select_preview(pid)
+        self.db.queue_photo(pid)
+        _, white_raw = await self.service.device_frame(advance=True, raw=True, simulator=False)
+        _, white_png, _ = await self.service.preview_frame()
+        await self.service.set_display_options("landscape", "contain", 15, 50, "auto")
+        _, auto_png, _ = await self.service.preview_frame()
+        _, auto_raw = await self.service.device_frame(advance=False, raw=True, simulator=False)
+        self.assertNotEqual(white_raw, auto_raw)
+        self.assertNotEqual(white_png, auto_png)
+        for png, raw, ink in ((white_png, white_raw, 0), (auto_png, auto_raw, 4)):
+            with Image.open(png) as image:
+                packed = raw.read_bytes()
+                self.assertEqual(bytes(v for b in packed for v in (b >> 4, b & 15)), image.tobytes())
+                self.assertEqual(set(image.crop((0, 0, 280, 480)).tobytes()), {ink})
+                self.assertEqual(set(image.crop((520, 0, 800, 480)).tobytes()), {ink})
+        self.assertTrue(self.service._paths(pid)[0].exists())
+
     async def test_restart_cleans_interrupted_managed_files_but_not_unknown_data(self):
         info = await local_photo_upload(request(image_bytes()), self.service)
         orphan_id = "local-" + "e" * 32

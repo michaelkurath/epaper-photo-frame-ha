@@ -266,6 +266,12 @@ commissioning steps.
   preview and the next normal render of this photo; it doesn't wake the frame
   or move this photo to the front of the queue. The full-photo thumbnail is
   only available via the Home Assistant dashboard, without EXIF metadata.
+- **Randfarbe** applies to all fit modes whenever the image leaves padding,
+  including manual crops beyond the original. White is a solid white ink.
+  Automatic selects one of the six panel inks from the unenhanced visible
+  photo edges, falling back to white if the edges disagree. Padding is never
+  dithered; a full-bleed photo remains unchanged. The device receives the
+  same ink indices as the preview on its next refresh.
 - Dithering strength is configurable from 0–100%. A value of 0% produces calm,
   hard colour areas; 100% uses full Floyd-Steinberg error diffusion. The 50%
   default first moves colours closer to the Spectra 6 palette and then applies
