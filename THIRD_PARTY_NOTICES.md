@@ -68,3 +68,25 @@ required.
 Home Assistant, Google Photos, Seeed Studio, Spectra, Arduino, ESP32, and other
 product names belong to their respective owners. They are used here only for
 compatibility identification. No affiliation or endorsement is claimed.
+
+
+## Experimental ONNX Smart Focus models
+
+- UltraFace version-slim-320: Linzaer (2019), MIT, model fetched directly
+  from upstream commit `dffdddda9794a50607cba8f318507a28c1c27cab`.
+  <https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB>.
+- U²-Net-p: Xuebin Qin, Zichen Zhang, Chenyang Huang, Masood Dehghan,
+  Osmar Zaiane and Martin Jagersand, *U²-Net: Going Deeper with Nested
+  U-Structure for Salient Object Detection*, Pattern Recognition 2020.
+  <https://github.com/xuebinqin/U-2-Net> (upstream Apache 2.0).
+  The experimental ONNX export is fetched from
+  <https://github.com/danielgatis/rembg/releases/tag/v0.0.0>; the exact
+  checkpoint/conversion provenance is not documented (see
+  <https://github.com/danielgatis/rembg/issues/837>). The rembg MIT license
+  does not license model weights. Do not redistribute the pilot U²-Net-p
+  artifact commercially until provenance and weight terms are verified;
+  replace it with an auditable export of the upstream checkpoint if needed.
+
+The original model license texts are included in the data/onnx directory.
+The installer pins each file's SHA-256, does not vendor the weights in Git,
+and the OpenCV DNN CPU backend processes only local images.

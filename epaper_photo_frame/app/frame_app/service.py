@@ -178,12 +178,13 @@ class FrameService:
         if focus is not None and focus[2] is not None:
             focus_key += f",{focus[2]:.6f},white-padding-v1"
         border_key = ":border-auto-v1" if self.settings.fit_mode == "smart" and self.settings.smart_border == "auto" else ""
+        onnx_key = ":onnx-pilot-v1" if focus is None and self.settings.fit_mode == "smart" and self.settings.smart_focus_engine == "onnx" else ""
         render_key = self._cache_key(
             f"{RENDER_CACHE_VERSION}:{photo_id}:{self.settings.display_model}:"
             f"{self.settings.orientation}:"
             f"{self.settings.fit_mode}:"
             f"{self.settings.smart_unused_percent}:{int(self.settings.dither)}:"
-            f"{self.settings.dither_strength}:{focus_key}{border_key}"
+            f"{self.settings.dither_strength}:{focus_key}{border_key}{onnx_key}"
         )
         if self._local_id(photo_id):
             folder = self.local_render_dir / photo_id
@@ -230,6 +231,7 @@ class FrameService:
                 dither_strength=self.settings.dither_strength,
                 smart_unused_percent=self.settings.smart_unused_percent,
                 smart_border=self.settings.smart_border,
+                smart_focus_engine=self.settings.smart_focus_engine,
             )
             self.catalogue.set_state("display_orientation", orientation)
             self.catalogue.set_state("display_fit_mode", fit_mode)
@@ -388,6 +390,7 @@ class FrameService:
                 dither_strength=self.settings.dither_strength,
                 smart_unused_percent=self.settings.smart_unused_percent,
                 smart_border=self.settings.smart_border,
+                smart_focus_engine=self.settings.smart_focus_engine,
                 focus_point=focus[:2] if focus is not None else None,
                 crop_scale=focus[2] if focus is not None else None,
             )

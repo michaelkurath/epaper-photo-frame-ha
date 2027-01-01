@@ -1,5 +1,5 @@
 name: "Forma Dashboard"
-version: "0.6.21"
+version: "0.6.22"
 slug: "epaper_photo_frame"
 description: >-
   Google Photos or iCloud Shared Album, Spectra 6 image processing, and a local device API for
@@ -29,6 +29,7 @@ options:
   display_model: "spectra_13_3_ee02"
   orientation: "portrait"
   smart_unused_percent: 15
+  smart_focus_engine: "legacy"
   dither: true
   dither_strength: 50
   night_start: "23:00"
@@ -42,6 +43,7 @@ schema:
   display_model: "list(spectra_13_3_ee02|spectra_7_3_ee04)"
   orientation: "list(portrait|landscape)"
   smart_unused_percent: "int(0,40)"
+  smart_focus_engine: "list(legacy|onnx)"
   dither: bool
   dither_strength: "int(0,100)"
   night_start: "match(^([01]\\d|2[0-3]):[0-5]\\d$)"

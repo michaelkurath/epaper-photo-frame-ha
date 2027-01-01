@@ -1,6 +1,6 @@
 FROM ghcr.io/home-assistant/base:3.24
 
-ARG BUILD_VERSION=0.6.21
+ARG BUILD_VERSION=0.6.22
 ARG BUILD_ARCH
 
 COPY requirements.txt /tmp/requirements.txt
@@ -11,6 +11,7 @@ RUN apk add --no-cache nginx python3 py3-pip py3-opencv \
     && rm /tmp/requirements.txt
 
 COPY app /opt/epaper-photo-frame
+RUN /opt/venv/bin/python /opt/epaper-photo-frame/frame_app/data/fetch_onnx_models.py
 COPY rootfs /
 
 RUN chmod a+x \

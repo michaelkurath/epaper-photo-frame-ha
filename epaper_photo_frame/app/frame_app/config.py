@@ -31,6 +31,7 @@ class Settings:
     night_end: str = "07:00"
     data_dir: Path = Path("/data")
     upload_port_hint: int = 8080
+    smart_focus_engine: str = "legacy"
 
     @property
     def dimensions(self) -> tuple[int, int]:
@@ -68,6 +69,10 @@ class Settings:
         if not 0 <= smart_unused_percent <= 40:
             raise ValueError("smart_unused_percent must be between 0 and 40")
 
+        smart_focus_engine = str(option("smart_focus_engine", "legacy"))
+        if smart_focus_engine not in {"legacy", "onnx"}:
+            raise ValueError("smart_focus_engine must be legacy or onnx")
+
         raw_dither = option("dither", True)
         if isinstance(raw_dither, str):
             dither = raw_dither.lower() in {"1", "true", "yes", "on"}
@@ -96,4 +101,5 @@ class Settings:
             night_end=str(option("night_end", "07:00")),
             data_dir=Path(os.getenv("EPAPER_DATA_DIR", "/data")),
             upload_port_hint=upload_port_hint,
+            smart_focus_engine=smart_focus_engine,
         )

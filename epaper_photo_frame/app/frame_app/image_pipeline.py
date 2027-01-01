@@ -54,6 +54,7 @@ class ImagePipeline:
         focus_point: tuple[float, float] | None = None,
         face_detector: FaceDetector | None = None,
         crop_scale: float | None = None,
+        smart_focus_engine: str = "legacy",
     ) -> None:
         self.dimensions = dimensions
         self.fit_mode = fit_mode
@@ -65,6 +66,10 @@ class ImagePipeline:
         self.focus_point = focus_point
         self.crop_scale = crop_scale
         self.face_detector = face_detector or self._detect_faces_opencv
+        self.smart_focus_engine = smart_focus_engine
+        self._use_onnx = smart_focus_engine == "onnx" and fit_mode == "smart" and face_detector is None
+        if smart_focus_engine not in {"legacy", "onnx"}:
+            raise ValueError("smart_focus_engine must be legacy or onnx")
         if fit_mode not in {"cover", "contain", "smart"}:
             raise ValueError("fit_mode must be cover, contain or smart")
         if not 0 <= smart_unused_percent <= 40:
@@ -211,8 +216,17 @@ class ImagePipeline:
             y = self._crop_origin(height, crop_h, fy * height, height, 0)
             return (x, y, x + crop_w, y + crop_h)
 
+        detected = None
+        subject = None
+        if self._use_onnx:
+            from . import subject_focus
+            detected = subject_focus.detect_faces(image)
+            if not detected:
+                subject = subject_focus.detect_subject(image)
+        if detected is None or (not detected and subject is None and self._use_onnx):
+            detected = self.face_detector(image)
         faces = [
-            face for face in self.face_detector(image)
+            face for face in detected
             if 0 <= face[0] < face[2] <= 1 and 0 <= face[1] < face[3] <= 1
         ]
         if faces:
@@ -236,6 +250,15 @@ class ImagePipeline:
                 y = self._crop_origin(height, crop_h, face_y, y0, y1)
                 return (x, y, x + crop_w, y + crop_h)
             fx, fy = face_x / width, (y0 + .4 * (y1 - y0)) / height
+        elif subject and self.fit_mode == "smart" and 0 <= subject[0] < subject[2] <= 1 and 0 <= subject[1] < subject[3] <= 1:
+            # Preserve the whole salient region; borders are preferable to
+            # truncating a pet, object, or illustration.
+            x0, y0, x1, y1 = self._face_region(image, [subject], padded=False)
+            crop_w = max(crop_w, x1 - x0)
+            crop_h = max(crop_h, y1 - y0)
+            x = self._crop_origin(width, crop_w, (x0+x1)/2, x0, x1)
+            y = self._crop_origin(height, crop_h, (y0+y1)/2, y0, y1)
+            return (x, y, x+crop_w, y+crop_h)
         elif self.fit_mode == "smart":
             # If Smart has no reliable face and a tight crop would discard
             # almost half the photo, preserve the original. This matters for

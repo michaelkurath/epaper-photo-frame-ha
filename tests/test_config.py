@@ -28,6 +28,7 @@ class ConfigTests(unittest.TestCase):
                         "display_model": DISPLAY_MODEL_7_3,
                         "orientation": "landscape",
                         "smart_unused_percent": 25,
+                        "smart_focus_engine": "onnx",
                         "dither_strength": 75,
                         "dither": False,
                     }
@@ -43,6 +44,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(settings.display_model, DISPLAY_MODEL_7_3)
             self.assertEqual(settings.dimensions, (800, 480))
             self.assertEqual(settings.smart_unused_percent, 25)
+            self.assertEqual(settings.smart_focus_engine, "onnx")
             self.assertEqual(settings.dither_strength, 75)
             self.assertFalse(settings.dither)
 

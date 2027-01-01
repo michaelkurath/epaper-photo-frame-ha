@@ -23,6 +23,9 @@ configuration:
   smart_unused_percent:
     name: Erlaubte freie Displayfläche
     description: Prozentwert, der bei intelligentem Ausschnitt als Rand frei bleiben darf.
+  smart_focus_engine:
+    name: Smart-Focus-Modell
+    description: Bisheriger Gesichtsausschnitt oder experimentelle lokale ONNX-Gesichts- und Motiverkennung. Nach Änderung neu starten.
   dither:
     name: Dithering
     description: Aktiviert Fehlerdiffusion für weichere Farbverläufe.

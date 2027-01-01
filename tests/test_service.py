@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 from pathlib import Path
+from dataclasses import replace
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -44,6 +45,19 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(
                 service.catalogue.get_state("display_dither_strength"), "75"
             )
+
+    def test_onnx_has_separate_cache_and_survives_display_update(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            settings = Settings(album_url="", api_token="0123456789abcdef",
+                                fit_mode="smart", data_dir=root)
+            service = FrameService(settings, None, Catalogue(root / "catalogue.sqlite3"),
+                                   ImagePipeline(settings.dimensions, fit_mode="smart"))
+            before = service._paths("photo-a")[1:]
+            service.settings = replace(settings, smart_focus_engine="onnx")
+            self.assertNotEqual(service._paths("photo-a")[1:], before)
+            asyncio.run(service.set_display_options("portrait", "smart", 15, 50))
+            self.assertEqual(service.pipeline.smart_focus_engine, "onnx")
 
     def test_auto_border_has_separate_cache_and_survives_legacy_display_update(self):
         with TemporaryDirectory() as temporary:
